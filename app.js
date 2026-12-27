@@ -4,9 +4,10 @@ import { portions } from './portions.js';
 import { createGym } from './gym.js';
 
 const $ = s => document.querySelector(s);
+// Interner Speichername, bleibt unverändert, damit vorhandene Einträge gefunden werden
 const KEY = 'trackeat';
 // Bei jeder Änderung an der App hier und in version.txt dieselbe neue Nummer eintragen
-const VERSION = '7';
+const VERSION = '8';
 const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,serving_size,categories_tags,nutriments';
 const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
@@ -192,7 +193,7 @@ const goalForm = () => {
 function render() {
   if (!S.goals.kcal) {
     $('#tabs').hidden = true;
-    $('#main').innerHTML = `<header class="band"><h1>Trackeat</h1><p>Lege deine Tagesziele fest. Nur die Kalorien sind Pflicht, alles lässt sich später ändern.</p></header>
+    $('#main').innerHTML = `<header class="band"><h1>TrackFit</h1><p>Lege deine Tagesziele fest. Nur die Kalorien sind Pflicht, alles lässt sich später ändern.</p></header>
       <div class="wrap"><section>${goalForm()}</section><section><button class="link" data-act="import">Sicherung wiederherstellen</button><input id="file" type="file" accept=".json,application/json" hidden></section></div>`;
     return;
   }
@@ -448,7 +449,7 @@ const acts = {
       <li>Öffne die App „Dateien“, tippe auf „Trackeat-Schritte“ und dann auf „Kurzbefehl hinzufügen“.</li>
       <li>Tippe hier auf „Aus Health holen“. Beim ersten Mal fragt das iPhone nach Health und der Zwischenablage: beides erlauben.</li></ol>
       <div class="acts"><button class="btn main" data-act="shortcut" disabled>Kurzbefehl laden</button>${HEALTH}</div>
-      <h3>Danach jedes Mal</h3><p>„Aus Health holen“, zurück zu Trackeat, „Schritte einfügen“. Die letzten zwei Wochen werden übernommen und ersetzen eingetippte Werte.</p>
+      <h3>Danach jedes Mal</h3><p>„Aus Health holen“, zurück zu TrackFit, „Schritte einfügen“. Die letzten zwei Wochen werden übernommen und ersetzen eingetippte Werte.</p>
       <h3>Meldung „Health-Objekte teilen nicht erlaubt“</h3><p>Schalte unter „Einstellungen“, „Apps“, „Kurzbefehle“, „Erweitert“ die Option „Teilen großer Datenmengen erlauben“ ein.</p>
       <h3>Wenn keine Schritte kommen</h3><p>Öffne Health, tippe auf dein Profilbild, dann „Apps“ und „Kurzbefehle“, und schalte „Schritte“ ein. Mit Apple Watch zählen nur die Schritte der Uhr, damit nichts doppelt zählt. Die Zahl kann deshalb leicht von Health abweichen.</p>`);
     // Vorab laden, weil das iPhone den Teilen-Dialog nur direkt nach einem Tipp erlaubt
@@ -479,7 +480,7 @@ const acts = {
   delSaved: d => mutate(() => { S[d.kind] = without(S[d.kind], d.id); }, 'Gelöscht'),
   import: () => $('#file').click(),
   export: async () => {
-    const file = new File([JSON.stringify({ ...S, backup: today })], `trackeat-${today}.json`, { type: 'application/json' });
+    const file = new File([JSON.stringify({ ...S, backup: today })], `trackfit-${today}.json`, { type: 'application/json' });
     if (await sendFile(file)) mutate(() => { S.backup = today; });
   },
 };
@@ -531,7 +532,7 @@ addEventListener('change', async e => {
   const file = e.target.files[0];
   e.target.value = '';
   let next;
-  try { next = clean(JSON.parse(await file.text())); } catch { return toast('Diese Datei ist keine gültige Trackeat-Sicherung.'); }
+  try { next = clean(JSON.parse(await file.text())); } catch { return toast('Diese Datei ist keine gültige TrackFit-Sicherung.'); }
   if (Object.keys(S.days).length && !confirm('Alle aktuellen Einträge durch die Sicherung ersetzen?')) return;
   // Eine Sicherung ohne Ziele soll schon eingetragene Ziele nicht löschen
   if (!next.goals.kcal) next.goals = S.goals;
@@ -567,7 +568,7 @@ async function update(byHand) {
     if (latest === VERSION) return byHand && toast('Du hast die neueste Version.');
     if (!byHand && sessionStorage.getItem('update') === latest) return; // nur ein Versuch je Start
     const files = ['./', 'app.js', 'logic.js', 'basics.js', 'portions.js', 'gym.js', 'foods.txt', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
-    const got = await Promise.all(files.map(get)), cache = await caches.open('trackeat');
+    const got = await Promise.all(files.map(get)), cache = await caches.open('trackfit');
     await Promise.all(files.map((f, i) => cache.put(new URL(f, location.href.split(/[?#]/)[0]).href, got[i])));
     sessionStorage.setItem('update', latest);
     // Nie mitten in einer Eingabe neu laden, dann gilt die neue Version ab dem nächsten Start
