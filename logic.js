@@ -36,6 +36,20 @@ export const total = items => items.reduce((t, i) => {
   return t;
 }, { kcal: 0, p: 0, c: 0, f: 0 });
 
+const mean = v => v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+// Schnitt aus dem Tag und den sechs Tagen davor, nur über Tage mit Wert
+export const avg7 = (weights, key) => mean(Array.from({ length: 7 }, (_, i) => weights[shiftDay(key, -i)]).filter(Boolean));
+// Wochen von Montag bis Sonntag, neueste zuerst. Das Essen von heute zählt erst morgen, weil der Tag noch läuft.
+export function weeks(S, today, count) {
+  const monday = shiftDay(today, -((toDate(today).getDay() + 6) % 7));
+  const week = from => {
+    const days = Array.from({ length: 7 }, (_, i) => shiftDay(from, i)), food = days.filter(k => k < today && S.days[k]?.food.length).map(k => total(S.days[k].food));
+    return { from, to: days[6], kg: mean(days.map(k => S.weights[k]).filter(Boolean)), n: food.length, kcal: mean(food.map(f => f.kcal)), p: mean(food.map(f => f.p)) };
+  };
+  const all = Array.from({ length: count + 1 }, (_, i) => week(shiftDay(monday, -7 * i)));
+  return all.slice(0, count).map((w, i) => ({ ...w, diff: w.kg && all[i + 1].kg ? w.kg - all[i + 1].kg : null })).filter(w => w.kg || w.n);
+}
+
 // Wochenbericht: eine Zeile je Tag, Durchschnitte nur über Tage mit Wert
 export function report(S, from, to) {
   const rows = [];
@@ -75,7 +89,7 @@ const item = i => ({
   id: String(i.id || uid()), name: String(i.name || 'Ohne Namen'),
   kcal: pos(i.kcal), p: pos(i.p), c: pos(i.c), f: pos(i.f), g: pos(i.g) || 100,
   ...(pos(i.piece) && { piece: pos(i.piece) }), ...(i.pcs != null && { pcs: !!i.pcs && pos(i.piece) > 0 }),
-  ...(i.unit && { unit: String(i.unit) }), ...(i.cat && { cat: String(i.cat) }), ...(i.code && { code: String(i.code) }), ...(i.meal != null && { meal: Math.min(3, Math.floor(pos(i.meal))) }),
+  ...(i.unit && { unit: String(i.unit) }), ...(i.por && { por: true }), ...(i.quick && { quick: true }), ...(i.cat && { cat: String(i.cat) }), ...(i.code && { code: String(i.code) }), ...(i.meal != null && { meal: Math.min(3, Math.floor(pos(i.meal))) }),
 });
 const list = (a, fn) => Array.isArray(a) ? a.filter(x => x && typeof x === 'object').map(fn) : [];
 const dated = (o, fn) => Object.fromEntries(Object.entries(o || {})
@@ -128,7 +142,7 @@ export function clean(x) {
     goals, foods: list(x.foods, item),
     meals: list(x.meals, m => ({ id: String(m.id || uid()), name: String(m.name || 'Mahlzeit'), items: list(m.items, item) })),
     days: dated(x.days, d => ({
-      food: list(d.food, i => item({ ...i, meal: i.meal ?? 0 })), water: pos(d.water), steps: pos(d.steps),
+      food: list(d.food, i => item({ ...i, meal: i.meal ?? 0 })), water: pos(d.water), steps: pos(d.steps), ...(pos(d.km) && { km: pos(d.km) }),
       sport: list(d.sport, s => ({ id: String(s.id || uid()), name: String(s.name || 'Sport'), kcal: pos(s.kcal) })),
     })),
     weights: dated(x.weights, pos), gym: cleanGym(x.gym),

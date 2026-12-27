@@ -1,5 +1,6 @@
-import { uid, esc, num, parseHealth, dayKey, toDate, shiftDay, total, stepKcal, fromOff, clean } from './logic.js';
+import { uid, esc, num, dayKey, toDate, shiftDay, total, avg7, weeks, stepKcal, fromOff, clean } from './logic.js';
 import basics from './basics.js';
+import fastfood from './fastfood.js';
 import { portions } from './portions.js';
 import { createGym } from './gym.js';
 
@@ -7,11 +8,12 @@ const $ = s => document.querySelector(s);
 // Interner Speichername, bleibt unverändert, damit vorhandene Einträge gefunden werden
 const KEY = 'trackeat';
 // Bei jeder Änderung an der App hier und in version.txt dieselbe neue Nummer eintragen
-const VERSION = '9';
+const VERSION = '10';
 const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,serving_size,categories_tags,nutriments';
 const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
 const DEC = 'inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" title="Bitte eine Zahl eingeben" autocomplete="off"';
+const KM = 60; // kcal je gelaufenem Kilometer
 const fmt = (n, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d });
 const kg = n => n.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const nice = (key, o = { day: 'numeric', month: 'short', year: 'numeric' }) => toDate(key).toLocaleDateString('de-DE', o);
@@ -66,23 +68,23 @@ const gym = createGym({
 const backupDue = () => Object.keys(S.days).some(k => k <= shiftDay(today, -7)) && (!S.backup || S.backup <= shiftDay(today, -7));
 
 // ---------- Ansichten ----------
-const qty = x => x.pcs ? `${fmt(x.g / x.piece, 2)} × ${esc(x.unit || 'Stück')}, ${fmt(x.g, 1)} g` : `${fmt(x.g, 1)} g`;
+const qty = x => x.por ? `${fmt(x.g / 100, 2)} × Portion` : x.pcs ? `${fmt(x.g / x.piece, 2)} × ${esc(x.unit || 'Stück')}, ${fmt(x.g, 1)} g` : `${fmt(x.g, 1)} g`;
 const bar = (v, goal) => `<div class="bar" aria-hidden="true"><i style="width:${goal ? Math.min(100, v / goal * 100) : 0}%"></i></div>`;
 // Bogen über 240 Grad, die Perle sitzt am aktuellen Wert
-const gauge = (v, goal) => {
-  const part = goal ? Math.min(1, v / goal) : 0, a = (210 - part * 240) * Math.PI / 180, arc = 'd="M37.4 215A130 130 0 1 1 262.6 215" pathLength="100"';
+// Der grüne Innenbogen belohnt nur das Laufen (voll bei 10 km) und verrechnet nichts mit dem Essen
+const gauge = (v, goal, km = 0) => {
+  const part = goal ? Math.min(1, v / goal) : 0, a = (210 - part * 240) * Math.PI / 180, arc = 'd="M37.4 215A130 130 0 1 1 262.6 215" pathLength="100"', inner = 'd="M51.3 207A114 114 0 1 1 248.7 207" pathLength="100"';
   return `<svg class="gauge" viewBox="0 0 300 236" aria-hidden="true"><defs><linearGradient id="red"><stop stop-color="#8f0013"/><stop offset="1" stop-color="#ff3246"/></linearGradient></defs>
-    <path class="track" ${arc}/>${part ? `<path class="fill" ${arc} stroke-dasharray="${part * 100} 200"/><circle cx="${150 + 130 * Math.cos(a)}" cy="${150 - 130 * Math.sin(a)}" r="5"/>` : ''}</svg>`;
+    <path class="track" ${arc}/>${km ? `<path class="ran-track" ${inner}/><path class="ran" ${inner} stroke-dasharray="${Math.min(1, km / 10) * 100} 200"/>` : ''}${part ? `<path class="fill" ${arc} stroke-dasharray="${part * 100} 200"/><circle cx="${150 + 130 * Math.cos(a)}" cy="${150 - 130 * Math.sin(a)}" r="5"/>` : ''}</svg>`;
 };
 const lastWeight = key => S.weights[Object.keys(S.weights).filter(k => k <= key).sort().pop()];
 
-const HEALTH = '<a class="btn" data-act="health" href="shortcuts://run-shortcut?name=Trackeat-Schritte">Aus Health holen</a>';
 // Sonnenaufgang, Sonne, Mond, Apfel
 const ICONS = ['M3 18h18M6.500 14a5.500 5.500 0 0 1 11 0M12 3v3M4 7l1.800 1.800M20 7l-1.800 1.800', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
   'M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500', 'M12 7.500c-2-1.500-7-1-7 5 0 4 2.500 8 4.700 8 1 0 1.300-.6 2.300-.6s1.300.6 2.300.6c2.200 0 4.700-4 4.700-8 0-6-5-6.500-7-5M12 7.500c0-2 1-4 3-4.500'];
 const unfolded = new Set(); // aufgeklappte Mahlzeiten, zu Beginn sind alle zu
 function viewToday() {
-  const d = dayOf(day), t = total(d.food), G = S.goals, left = Math.round(G.kcal - t.kcal), w = lastWeight(day);
+  const d = dayOf(day), t = total(d.food), G = S.goals, left = Math.round(G.kcal - t.kcal), ran = Math.round((d.km || 0) * KM), w = lastWeight(day);
   const label = day === today ? 'Heute' : day === shiftDay(today, -1) ? 'Gestern' : nice(day, { weekday: 'short', day: 'numeric', month: 'long' });
   const burned = (w ? stepKcal(d.steps, w) : 0) + d.sport.reduce((s, x) => s + x.kcal, 0);
   const macro = (n, k) => `<div><small>${n}</small><b>${fmt(t[k])} g</b>${G[k] ? `<small>von ${fmt(G[k])} g</small>${bar(t[k], G[k])}` : ''}</div>`;
@@ -90,7 +92,7 @@ function viewToday() {
   return `<header class="band">
     <div class="days"><button data-act="day" data-n="-1" aria-label="Tag zurück">‹</button><h1>${label}</h1>
       <button data-act="day" data-n="1" aria-label="Tag vor" ${day >= today ? 'disabled' : ''}>›</button></div>
-    <div class="dial">${gauge(t.kcal, G.kcal)}<div class="left">${fmt(Math.abs(left))}<span>kcal ${left < 0 ? 'über dem Ziel' : 'übrig'}</span></div><p>${fmt(t.kcal)} von ${fmt(G.kcal)}</p></div>
+    <div class="dial">${gauge(t.kcal, G.kcal, d.km)}<div class="left">${fmt(Math.abs(left))}<span>kcal ${left < 0 ? 'über dem Ziel' : 'übrig'}</span>${ran ? `<em>${fmt(ran)} kcal erlaufen</em>` : ''}</div><p>${fmt(t.kcal)} von ${fmt(G.kcal)}</p></div>
     <div class="macros">${macro('Eiweiß', 'p')}${macro('Kohlenhydrate', 'c')}${macro('Fett', 'f')}</div></header>
   <div class="wrap">${backupDue() ? `<section><div class="head"><h2>Zeit zum Sichern</h2><button class="btn main" data-act="export">Sichern</button></div><small>${S.backup ? `Zuletzt am ${nice(S.backup)}` : 'Noch keine Sicherung'}</small></section>` : ''}<section class="meals"><h2>Mahlzeiten</h2>
   ${MEALS.map((m, i) => {
@@ -107,10 +109,12 @@ function viewToday() {
   <section><div class="head"><h2>Wasser</h2>${of(fmt(d.water / 1000, 2), G.water && fmt(G.water / 1000, 2), ' l')}</div>${G.water ? bar(d.water, G.water) : ''}
     <div class="acts"><button class="btn" data-act="water" data-n="-250" ${d.water ? '' : 'disabled'} aria-label="250 ml abziehen">− 250</button><button class="btn" data-act="water" data-n="250">+ 250 ml</button><button class="btn" data-act="water" data-n="500">+ 500 ml</button></div></section>
   <section><div class="head"><h2>Schritte</h2>${of(fmt(d.steps), G.steps && fmt(G.steps))}</div>${G.steps ? bar(d.steps, G.steps) : ''}
-    <div class="acts">${HEALTH}<button class="btn" data-act="steps">Eintippen</button></div><div class="acts"><button class="link" data-act="help">Einrichten</button><button class="link" data-act="paste">Kopierte Schritte einfügen</button></div></section>
+${d.steps ? '<div class="acts"><button class="btn" data-act="steps">Ändern</button></div>' : `<form class="quick" data-form="steps"><input name="steps" required ${INT} placeholder="Anzahl" aria-label="Schritte an diesem Tag"><button class="btn">Speichern</button></form>`}</section>
+  <section><div class="head"><h2>Laufen</h2>${ran ? of(fmt(d.km, 2), '', ' km') : ''}</div>
+    ${ran ? `<p class="ran-text">${fmt(ran)} kcal erlaufen</p><div class="acts"><button class="btn" data-act="km">Ändern</button></div>` : `<form class="quick" data-form="km"><input name="km" required ${DEC} placeholder="in km" aria-label="Gelaufene Kilometer"><button class="btn">Speichern</button></form>`}</section>
   <section><div class="head"><h2>Training</h2><button class="plus" data-act="sport" aria-label="Training eintragen"></button></div>
     ${d.sport.map(x => `<div class="row"><span>${esc(x.name)}${x.kcal ? `<small>${fmt(x.kcal)} kcal</small>` : ''}</span><button class="link" data-act="delSport" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('')}
-    ${burned ? `<small>Rund ${fmt(burned)} kcal durch Bewegung verbrannt. Zählt nicht zum Tagesbudget.</small>` : ''}
+    ${burned ? `<small>Rund ${fmt(burned)} kcal durch Schritte und Training verbrannt. Zählt nicht zum Tagesbudget.</small>` : ''}
     ${d.steps && !w ? '<small>Trage dein Gewicht ein, dann schätzt die App den Verbrauch deiner Schritte.</small>' : ''}</section></div>`;
 }
 
@@ -121,10 +125,19 @@ function viewWeight() {
   <div class="wrap"><section><form data-form="weight"><div class="two"><label>Gewicht in kg<input name="kg" required ${DEC}></label>
     <label>Datum<input name="date" type="date" required max="${today}" value="${today}"></label></div><div class="acts"><button class="btn main">Speichern</button></div></form></section>
   ${keys.length > 1 ? `<section><div class="head"><h2>Verlauf</h2><div class="seg">${[[30, '30 Tage'], [90, '90 Tage'], [0, 'Alle']].map(([n, l]) => `<button data-act="range" data-n="${n}" aria-pressed="${range === n}">${l}</button>`).join('')}</div></div>
-    <div id="chart"></div><small id="chart-read" role="status"></small></section>` : ''}
+    <div id="chart"></div><small id="chart-read" role="status"></small><br><small>Linie: Schnitt über 7 Tage. Punkte: einzelne Tage.</small></section>` : ''}
+  ${weekSection()}
   ${keys.length ? `<section><h2>Einträge</h2>${keys.reverse().map(k => `<div class="row"><span>${kg(S.weights[k])} kg<small>${nice(k)}</small></span><button class="link" data-act="delWeight" data-id="${k}" aria-label="Gewicht vom ${nice(k)} löschen">Löschen</button></div>`).join('')}</section>` : ''}</div>`;
 }
 
+function weekSection() {
+  const list = weeks(S, today, 8);
+  if (!list.length) return '';
+  return `<section><h2>Wochenschnitt</h2>${list.map((w, i) => {
+    const d = w.diff == null ? null : Math.round(w.diff * 10) / 10;
+    return `<div class="row week"><span>${i || w.to < today ? `${nice(w.from, { day: 'numeric', month: 'short' })} bis ${nice(w.to, { day: 'numeric', month: 'short' })}` : 'Diese Woche'}<small>${w.n ? `${fmt(w.kcal)} kcal, ${fmt(w.p)} g Eiweiß am Tag` : 'Kein Essen eingetragen'}</small></span><b>${w.kg ? kg(w.kg) + ' kg' : '–'}${d == null ? '' : `<small>${d > 0 ? '+ ' : d < 0 ? '− ' : '± '}${kg(Math.abs(d))} kg</small>`}</b></div>`;
+  }).join('')}<small>Der Unterschied gilt zur Vorwoche. Das Essen von heute zählt ab morgen mit.</small></section>`;
+}
 function drawChart() {
   const box = $('#chart');
   if (!box) return;
@@ -137,12 +150,12 @@ function drawChart() {
   const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="38" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="0" y="${y(v) + 4}">${fmt(v, 1)}</text>`).join('');
   box.innerHTML = `<svg role="img" aria-label="Gewichtsverlauf von ${kg(pts[0][1])} auf ${kg(pts.at(-1)[1])} kg">${grid}
     ${goal ? `<line x1="38" x2="${W}" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--dim)" stroke-width="1.500" stroke-dasharray="5 5"/><text x="${W}" y="${y(goal) - 6}" text-anchor="end">Ziel</text>` : ''}
-    <polyline points="${xy.join(' ')}" stroke="var(--ink)"/><circle r="6" fill="var(--red)" stroke="var(--bg)"/>
+    ${xy.map(([a, b]) => `<circle class="day" cx="${a}" cy="${b}" r="2.500"/>`).join('')}<polyline points="${pts.map(([k]) => [x(k), y(avg7(S.weights, k))]).join(' ')}" stroke="var(--ink)" stroke-width="2.500"/><circle class="pick" r="6" fill="var(--red)" stroke="var(--bg)"/>
     <text x="38" y="${H - 6}">${short(pts[0][0])}</text>${t1 > t0 ? `<text x="${W}" y="${H - 6}" text-anchor="end">${short(pts.at(-1)[0])}</text>` : ''}</svg>`;
   const pick = i => {
-    const c = box.querySelector('circle');
+    const c = box.querySelector('.pick');
     c.setAttribute('cx', xy[i][0]); c.setAttribute('cy', xy[i][1]);
-    $('#chart-read').textContent = `${nice(pts[i][0])}: ${kg(pts[i][1])} kg`;
+    $('#chart-read').textContent = `${nice(pts[i][0])}: ${kg(pts[i][1])} kg, Schnitt ${kg(avg7(S.weights, pts[i][0]))} kg`;
   };
   pick(pts.length - 1);
   box.onpointermove = box.onpointerdown = e => {
@@ -155,12 +168,11 @@ function viewMore() {
   const G = S.goals, saved = [...S.meals.map(m => ({ ...m, kind: 'meals', sub: `Mahlzeit, ${fmt(total(m.items).kcal)} kcal` })), ...S.foods.map(f => ({ ...f, kind: 'foods', sub: `${fmt(f.kcal)} kcal pro 100 g` }))];
   return `<header class="band"><h1>Einstellungen</h1></header><div class="wrap">
   <section><h2>Deine Ziele</h2>${goalForm()}</section>
-  <section><h2>Schritte aus Apple Health</h2><p class="dim">Einmal den Kurzbefehl „Trackeat-Schritte“ laden. Er überträgt die Schritte der letzten zwei Wochen.</p><div class="acts"><button class="btn" data-act="help">Anleitung zeigen</button></div></section>
   <section><h2>Eigene Lebensmittel und Mahlzeiten</h2>${saved.map(x => `<div class="row"><span>${esc(x.name)}<small>${x.sub}</small></span><button class="link" data-act="delSaved" data-kind="${x.kind}" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('') || '<p class="dim">Noch nichts gespeichert.</p>'}</section>
   <section><h2>Sicherung</h2><p class="dim">Deine Einträge liegen nur auf diesem Gerät. Sichere sie regelmäßig, zum Beispiel in „Dateien“. Letzte Sicherung: ${S.backup ? nice(S.backup) : 'noch keine'}.</p>
     <div class="acts"><button class="btn main" data-act="export">Sichern</button><button class="btn" data-act="import">Wiederherstellen</button></div><input id="file" type="file" accept=".json,application/json" hidden></section>
   <section><div class="head"><h2>Version ${VERSION}</h2><button class="link" data-act="update">Nach Update suchen</button></div></section>
-  <section><small>Lebensmittel: Max Rubner-Institut (2025), <a href="https://doi.org/10.25826/Data20251217-134202-0">Bundeslebensmittelschlüssel 4.0</a>, <a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a>, auf Kalorien und Makros gekürzt. Produkte: <a href="https://de.openfoodfacts.org">Open Food Facts</a>, ODbL. Portionsgewichte sind Durchschnittswerte, zum Teil nach USDA FoodData Central.</small></section></div>`;
+  <section><small>Lebensmittel: Max Rubner-Institut (2025), <a href="https://doi.org/10.25826/Data20251217-134202-0">Bundeslebensmittelschlüssel 4.0</a>, <a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a>, auf Kalorien und Makros gekürzt. Produkte: <a href="https://de.openfoodfacts.org">Open Food Facts</a>, ODbL. McDonald’s und Burger King: Angaben der Ketten je Portion, Stand Oktober 2026. Portionsgewichte sind Durchschnittswerte, zum Teil nach USDA FoodData Central.</small></section></div>`;
 }
 const goalForm = () => {
   const f = (k, l, a) => `<label>${l}<input name="${k}" ${a} value="${S.goals[k] ? String(S.goals[k]).replace('.', ',') : ''}"></label>`;
@@ -191,7 +203,7 @@ function sheet(title, html, tall) {
   const s = $('#sheet');
   document.body.append($('#toast'));
   s.className = tall ? 'tall' : '';
-  s.innerHTML = `<div class="head"><h2 id="sheet-title">${esc(title)}</h2><button class="link" data-act="close">Schließen</button></div>${html}`;
+  s.innerHTML = `<div class="head"><h2 id="sheet-title" tabindex="-1" autofocus>${esc(title)}</h2><button class="link" data-act="close">Schließen</button></div>${html}`;
   if (!s.open) s.showModal();
   s.scrollTop = 0;
 }
@@ -200,7 +212,7 @@ $('#sheet').addEventListener('close', () => { stopCamera(); view++; document.bod
 function sheetAdd() {
   online = [];
   sheet(MEALS[meal], `<form class="search" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Lebensmittel suchen" aria-label="Lebensmittel suchen" autocomplete="off"></form>
-    <div class="acts" style="margin-top:0"><button class="btn main" data-act="scan">Barcode scannen</button><button class="btn" data-act="newFood">Selbst anlegen</button></div><div id="hits"></div>`, true);
+    <div class="acts" style="margin-top:0"><button class="btn main" data-act="scan">Barcode scannen</button><button class="btn" data-act="quick">Schnelleingabe</button><button class="btn" data-act="newFood">Selbst anlegen</button></div><div id="hits"></div>`, true);
   loadFoods();
   $('#q').oninput = () => { view++; online = []; showHits(); };
   showHits();
@@ -224,7 +236,7 @@ function showHits(note = '') {
   const match = x => { const k = x.key || `${x.name} ${x.name.replace(/\s/g, '')}`.toLowerCase(); return words.every(w => has(k, w)); };
   const rank = x => { const k = key(x), w = words[0].replace(/(?<=.{4})e?n$/, ''); return (k.startsWith(w) ? 0 : k.includes(' ' + w) ? 100 : 200) + (/ roh$/.test(x.name) ? 0 : 5) + x.name.length; };
   const fresh = x => { const k = `${x.name}|${x.kcal}`; return !seen.has(k) && seen.add(k); };
-  const recent = Object.keys(S.days).sort().reverse().slice(0, 60).flatMap(k => S.days[k].food.filter(x => !x.id.startsWith('gym-')).reverse());
+  const recent = Object.keys(S.days).sort().reverse().slice(0, 60).flatMap(k => S.days[k].food.filter(x => !x.id.startsWith('gym-') && x.name !== QUICK).reverse());
   const groups = [
     ['Eigene Mahlzeiten', S.meals.filter(match)],
     ['Zuletzt gegessen', recent.filter(match).filter(fresh).slice(0, q ? 5 : 20)],
@@ -232,11 +244,15 @@ function showHits(note = '') {
     ['Produkte', online.filter(fresh)],
     ['Lebensmittel', q ? [...basics.filter(match).slice(0, 8), ...foods.filter(x => match(x) && !basics.some(b => b.name === x.name)).sort((a, b) => rank(a) - rank(b)).slice(0, 40)].filter(fresh) : []],
   ];
+  // Nur die Kette gesucht ("mecces"): Reihenfolge der Karte behalten, Burger zuerst
+  const chain = q && fastfood.filter(match), named = chain && chain.some(x => words.every(w => has(x.name.split(', ')[0].toLowerCase(), w)));
+  // Einfache Lebensmittel wie "Banane" stehen vor dem Milchshake
+  if (q) groups.splice(basics.some(match) ? groups.length : groups.length - 1, 0, ['McDonald’s und Burger King', (named ? chain.sort((a, b) => rank(a) - rank(b)) : chain).filter(fresh)]);
   hits = groups.flatMap(g => g[1]);
   let i = 0;
   const more = q && !online.length ? `<div class="acts"><button class="btn" data-act="online">„${esc(q)}“ in Packungen suchen</button></div>` : '';
   $('#hits').innerHTML = (note ? `<p class="dim" style="padding:14px 0" role="status">${note}</p>` : more)
-    + groups.filter(g => g[1].length).map(([t, a]) => `<h3>${t}</h3>${a.map(x => `<button class="row" data-act="pick" data-i="${i++}"><span>${esc(x.name)}<small>${x.items ? x.items.length + ' Zutaten, sofort eintragen' : `${fmt(x.kcal)} kcal pro 100 g`}</small></span>${x.items ? `<b>${fmt(total(x.items).kcal)} kcal</b>` : ''}</button>`).join('')}`).join('')
+    + groups.filter(g => g[1].length).map(([t, a]) => `<h3>${t}</h3>${a.map(x => `<button class="row" data-act="pick" data-i="${i++}"><span>${esc(x.name)}<small>${x.items ? x.items.length + ' Zutaten, sofort eintragen' : `${fmt(x.kcal)} kcal pro ${x.por ? 'Portion' : '100 g'}`}</small></span>${x.items ? `<b>${fmt(total(x.items).kcal)} kcal</b>` : ''}</button>`).join('')}`).join('')
     + (!q && !hits.length ? '<p class="dim" style="padding:20px 0">Tippe einen Namen ein oder scanne eine Packung. Was du einträgst, erscheint beim nächsten Mal hier.</p>' : '');
 }
 async function getJson(url) {
@@ -263,13 +279,13 @@ async function searchOnline() {
 }
 
 function sheetAmount(x, id) {
-  const known = portions(x), sizes = x.piece && !known.some(p => p.g === x.piece) ? [{ unit: x.unit || 'Stück', g: x.piece }, ...known] : known;
+  const known = x.por ? [{ unit: 'Portion', g: 100, std: true }] : portions(x), sizes = x.piece && !known.some(p => p.g === x.piece) ? [{ unit: x.unit || 'Stück', g: x.piece }, ...known] : known;
   // Schon einmal gewählt: dieselbe Größe. Sonst die Angabe der Packung (z. B. Scheibe), dann der übliche Wert.
   const size = x.pcs === false ? null : x.pcs || (x.piece && x.unit !== 'Portion') ? sizes.find(p => p.g === x.piece) : known.find(p => p.std) || sizes[0];
   picked = { ...x, sizes, pcs: !!size, g: x.pcs == null && size ? size.g : x.g || 100, ...(size && { piece: size.g, unit: size.unit }) }; entryId = id;
-  sheet(x.name, `<div class="chips" role="group" aria-label="Größe">${sizes.map((p, i) => `<button data-act="size" data-i="${i}">${esc(p.unit)}<small>${fmt(p.g, 1)} g</small></button>`).join('')}<button data-act="size" data-i="-1">Gramm<small>frei</small></button></div>
+  sheet(x.name, `${x.por ? '<p class="dim">Werte für eine ganze Portion</p>' : `<div class="chips" role="group" aria-label="Größe">${sizes.map((p, i) => `<button data-act="size" data-i="${i}">${esc(p.unit)}<small>${fmt(p.g, 1)} g</small></button>`).join('')}<button data-act="size" data-i="-1">Gramm<small>frei</small></button></div>`}
     <form data-form="amount"><div id="fields"></div><div id="sum"></div><div class="acts">${id ? '<button type="button" class="btn" data-act="delEntry">Löschen</button>' : ''}<button class="btn main">${id ? 'Speichern' : 'Eintragen'}</button></div></form>
-    ${id ? '' : '<div class="acts"><button class="link" data-act="fix">Nährwerte oder Stückgewicht anpassen</button></div>'}`);
+    ${id || x.por ? '' : '<div class="acts"><button class="link" data-act="fix">Nährwerte oder Stückgewicht anpassen</button></div>'}`);
   amountFields();
 }
 function amountFields() {
@@ -282,13 +298,29 @@ function amountFields() {
     const n = num($('#fields input').value) || 0;
     picked.g = picked.pcs ? n * picked.piece : n;
     const t = total([picked]);
-    $('#sum').innerHTML = `<div class="big">${fmt(t.kcal)} <span>kcal${picked.pcs ? ` aus ${fmt(picked.g, 1)} g` : ''}</span></div><p class="dim">${fmt(t.p, 1)} g Eiweiß, ${fmt(t.c, 1)} g Kohlenhydrate, ${fmt(t.f, 1)} g Fett</p>`;
+    $('#sum').innerHTML = `<div class="big">${fmt(t.kcal)} <span>kcal${picked.pcs && !picked.por ? ` aus ${fmt(picked.g, 1)} g` : ''}</span></div><p class="dim">${fmt(t.p, 1)} g Eiweiß, ${fmt(t.c, 1)} g Kohlenhydrate, ${fmt(t.f, 1)} g Fett</p>`;
   };
   $('#fields').oninput = show;
   show();
   // Die Tastatur soll nur aufgehen, wenn wirklich getippt werden muss
   if (!pcs) { $('#fields input').focus(); $('#fields input').select(); }
 }
+// Nur kcal oder Makros eintippen, ohne ein Lebensmittel zu suchen
+const QUICK = 'Schnelleintrag';
+function sheetQuick(x) {
+  entryId = x?.id;
+  const k = x ? x.g / 100 : 1, f = (n, l) => `<label>${l}<input name="${n}" ${DEC} value="${x && x[n] ? String(Math.round(x[n] * k * 10) / 10).replace('.', ',') : ''}"></label>`;
+  sheet('Schnelleingabe', `<form data-form="quick">${f('kcal', 'Kalorien (kcal)')}<div class="two">${f('p', 'Eiweiß (g)')}${f('c', 'Kohlenhydrate (g)')}</div><div class="two">${f('f', 'Fett (g)')}<label>Name (optional)<input name="name" maxlength="80" autocomplete="off" placeholder="z. B. Pizza" value="${x && x.name !== QUICK ? esc(x.name) : ''}"></label></div>
+    <p class="dim" id="quick-note" style="margin-top:14px"></p><div class="acts">${x ? '<button type="button" class="btn" data-act="delEntry">Löschen</button>' : ''}<button class="btn main">${x ? 'Speichern' : 'Eintragen'}</button></div></form>`);
+  const form = $('#sheet form'), note = () => {
+    const kcal = macroKcal(Object.fromEntries(new FormData(form)));
+    $('#quick-note').textContent = !form.kcal.value && kcal ? `Aus deinen Makros berechnet: ${fmt(kcal)} kcal` : 'Kalorien oder Makros reichen. Fehlen die Kalorien, rechnet die App sie aus.';
+  };
+  form.oninput = note;
+  note();
+  if (!x) form.kcal.focus();
+}
+const macroKcal = f => Math.round((num(f.p) || 0) * 4 + (num(f.c) || 0) * 4 + (num(f.f) || 0) * 9);
 function sheetFood(x = {}, note = '') {
   picked = x;
   const f = (k, l, a) => `<label>${l}<input name="${k}" ${a} value="${x[k] == null ? '' : esc(String(x[k]).replace('.', ','))}"></label>`;
@@ -361,14 +393,6 @@ async function sendFile(file) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   return true;
 }
-let shortcut;
-// Nach dem Kurzbefehl fehlt nur noch das Einfügen. Das iPhone erlaubt es erst nach einem Tipp, deshalb fragt die App von selbst danach.
-const WAIT = KEY + '-health';
-function askPaste() {
-  if (Date.now() - localStorage.getItem(WAIT) > 600000) return;
-  localStorage.removeItem(WAIT);
-  sheet('Schritte übernehmen', '<p class="dim">Der Kurzbefehl hat deine Schritte kopiert. Tippe auf den Knopf und bestätige mit „Einfügen“.</p><div class="acts"><button class="btn main" data-act="paste">Schritte einfügen</button></div><div class="acts"><button class="link" data-act="help">Der Kurzbefehl fehlt oder meldet einen Fehler</button></div>');
-}
 const setSteps = n => mutate(() => { edit(day).steps = n; }, 'Schritte gespeichert');
 
 const acts = {
@@ -388,6 +412,7 @@ const acts = {
   add: d => { meal = +d.meal; sheetAdd(); },
   online: searchOnline,
   scan: sheetScan,
+  quick: () => sheetQuick(),
   newFood: () => sheetFood({ name: $('#q').value.trim() }),
   fix: () => sheetFood(picked),
   pick: d => {
@@ -396,7 +421,7 @@ const acts = {
     close();
     mutate(() => edit(day).food.push(...x.items.map(i => ({ ...i, id: uid(), meal }))), `${x.name} eingetragen`);
   },
-  entry: d => { const x = dayOf(day).food.find(f => f.id === d.id); meal = x.meal; sheetAmount(x, x.id); },
+  entry: d => { const x = dayOf(day).food.find(f => f.id === d.id); meal = x.meal; x.quick ? sheetQuick(x) : sheetAmount(x, x.id); },
   size: d => {
     const p = picked.sizes[d.i], n = picked.pcs && picked.g ? picked.g / picked.piece : 1;
     Object.assign(picked, p ? { pcs: true, piece: p.g, unit: p.unit, g: n * p.g } : { pcs: false, g: picked.g || 100 });
@@ -412,33 +437,7 @@ const acts = {
   saveMeal: d => { meal = +d.meal; ask('Eigene Mahlzeit', 'meal', '<label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Mein Müsli"></label>'); },
   water: d => mutate(() => { edit(day).water = Math.max(0, dayOf(day).water + +d.n); }),
   steps: () => ask('Schritte', 'steps', `<label>Schritte an diesem Tag<input name="steps" required ${INT} value="${dayOf(day).steps || ''}"></label>`),
-  health: () => localStorage.setItem(WAIT, Date.now()),
-  paste: async () => {
-    let t;
-    try { t = (await navigator.clipboard.readText()).trim(); } catch { return toast('Kein Zugriff. Tippe noch einmal und bestätige mit „Einfügen“.'); }
-    const got = parseHealth(t, today), n = got && Object.keys(got).length;
-    if (!n) return toast(t.startsWith('Trackeat') ? 'Der Kurzbefehl fand keine Schritte. Erlaube ihm den Zugriff auf Health.' : `Keine Schritte kopiert, sondern „${t.slice(0, 40)}“.`);
-    if ($('#sheet').open) close();
-    mutate(() => { for (const k in got) edit(k).steps = got[k]; }, n > 1 ? `Schritte für ${n} Tage übernommen` : 'Schritte gespeichert');
-  },
-  help: async () => {
-    sheet('Schritte aus Health', `<ol><li>Tippe auf „Kurzbefehl laden“ und wähle „In Dateien sichern“.</li>
-      <li>Öffne die App „Dateien“, tippe auf „Trackeat-Schritte“ und dann auf „Kurzbefehl hinzufügen“.</li>
-      <li>Tippe hier auf „Aus Health holen“. Beim ersten Mal fragt das iPhone nach Health und der Zwischenablage: beides erlauben.</li></ol>
-      <div class="acts"><button class="btn main" data-act="shortcut" disabled>Kurzbefehl laden</button>${HEALTH}</div>
-      <h3>Danach jedes Mal</h3><p>„Aus Health holen“, zurück zu TrackFit, „Schritte einfügen“. Die letzten zwei Wochen werden übernommen und ersetzen eingetippte Werte.</p>
-      <h3>Meldung „Health-Objekte teilen nicht erlaubt“</h3><p>Schalte unter „Einstellungen“, „Apps“, „Kurzbefehle“, „Erweitert“ die Option „Teilen großer Datenmengen erlauben“ ein.</p>
-      <h3>Wenn keine Schritte kommen</h3><p>Öffne Health, tippe auf dein Profilbild, dann „Apps“ und „Kurzbefehle“, und schalte „Schritte“ ein. Mit Apple Watch zählen nur die Schritte der Uhr, damit nichts doppelt zählt. Die Zahl kann deshalb leicht von Health abweichen.</p>`);
-    // Vorab laden, weil das iPhone den Teilen-Dialog nur direkt nach einem Tipp erlaubt
-    try {
-      const r = await fetch('Trackeat-Schritte.shortcut');
-      if (!r.ok) throw Error(r.status);
-      shortcut = new File([await r.blob()], 'Trackeat-Schritte.shortcut', { type: 'application/octet-stream' });
-      const b = $('#sheet [data-act=shortcut]');
-      if (b) b.disabled = false;
-    } catch { toast('Der Kurzbefehl konnte nicht geladen werden. Prüfe deine Internetverbindung.'); }
-  },
-  shortcut: () => sendFile(shortcut),
+  km: () => ask('Laufen', 'km', `<label>Gelaufene Kilometer<input name="km" ${DEC} value="${String(dayOf(day).km || '').replace('.', ',')}"></label><p class="dim" style="margin-top:12px">Zum Löschen das Feld leeren.</p>`),
   update: () => update(true),
   sport: () => ask('Training', 'sport', `<label>Art des Trainings<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Push, Beine, Laufen"></label><label>Verbrannte Kalorien (optional)<input name="kcal" ${INT}></label>`),
   delSport: d => mutate(() => { edit(day).sport = without(edit(day).sport, d.id); }, 'Training gelöscht'),
@@ -456,18 +455,32 @@ const forms = {
   search: searchOnline,
   code: f => lookup(f.code),
   amount: () => {
-    const { name, kcal, p, c, f, code, cat, g, piece, pcs, unit } = picked, amount = { g, pcs, ...(piece && { piece }), ...(unit && { unit }) };
+    const { name, kcal, p, c, f, code, cat, g, piece, pcs, unit, por } = picked, amount = { g, pcs, ...(piece && { piece }), ...(unit && { unit }) };
     if (!g) return toast('Bitte eine Menge über 0 eingeben.');
     close();
     if (entryId) return mutate(() => { Object.assign(edit(day).food.find(x => x.id === entryId), amount); }, 'Menge geändert');
-    mutate(() => edit(day).food.push({ id: uid(), name, kcal, p, c, f, ...amount, meal, ...(code && { code }), ...(cat && { cat }) }), `${name} eingetragen`);
+    mutate(() => edit(day).food.push({ id: uid(), name, kcal, p, c, f, ...amount, meal, ...(code && { code }), ...(cat && { cat }), ...(por && { por }) }), `${name} eingetragen`);
+  },
+  quick: f => {
+    const kcal = num(f.kcal) || macroKcal(f);
+    if (!kcal) return toast('Bitte Kalorien oder Makros eingeben.');
+    const x = { name: f.name.trim() || QUICK, kcal, p: num(f.p) || 0, c: num(f.c) || 0, f: num(f.f) || 0, g: 100, piece: 100, pcs: true, unit: 'Portion', por: true, quick: true };
+    close();
+    if (entryId) return mutate(() => { Object.assign(edit(day).food.find(o => o.id === entryId), x); }, 'Eintrag geändert');
+    mutate(() => edit(day).food.push({ id: uid(), ...x, meal }), `${fmt(kcal)} kcal eingetragen`);
   },
   food: f => {
     const x = { id: uid(), name: f.name.trim(), kcal: num(f.kcal), p: num(f.p) || 0, c: num(f.c) || 0, f: num(f.f) || 0, g: 100, ...(num(f.piece) && { piece: num(f.piece), g: num(f.piece), pcs: true, unit: num(f.piece) === picked.piece && picked.unit || 'Stück' }), ...(picked.code && { code: picked.code }), ...(picked.cat && { cat: picked.cat }) };
     if (mutate(() => { S.foods = S.foods.filter(o => x.code ? o.code !== x.code : o.name !== x.name || o.code).concat(x); })) sheetAmount(x);
   },
   meal: f => { close(); mutate(() => S.meals.push({ id: uid(), name: f.name.trim(), items: dayOf(day).food.filter(x => x.meal === meal).map(({ meal: _, ...x }) => x) }), 'Mahlzeit gespeichert'); },
-  steps: f => { close(); setSteps(+f.steps); },
+  steps: f => { if ($('#sheet').open) close(); setSteps(+f.steps); },
+  km: f => {
+    const n = num(f.km) || 0;
+    if (n > 200) return toast('Bitte die Kilometer prüfen.');
+    if ($('#sheet').open) close();
+    mutate(() => { edit(day).km = n; }, n ? `Stark! ${fmt(n * KM)} kcal erlaufen` : 'Lauf gelöscht');
+  },
   sport: f => { close(); mutate(() => edit(day).sport.push({ id: uid(), name: f.name.trim(), kcal: +f.kcal }), 'Training eingetragen'); },
   weight: f => { const v = num(f.kg); okKg(v) ? mutate(() => { S.weights[f.date] = v; }, 'Gewicht gespeichert') : toast('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.'); },
 };
@@ -495,7 +508,6 @@ document.addEventListener('visibilitychange', () => {
   const now = dayKey();
   if (document.hidden) return stopCamera();
   update();
-  askPaste();
   if (now === today) return;
   if (day === today) day = now;
   today = now;
@@ -516,7 +528,7 @@ async function update(byHand) {
     const latest = (await (await get('version.txt')).text()).trim();
     if (latest === VERSION) return byHand && toast('Du hast die neueste Version.');
     if (!byHand && sessionStorage.getItem('update') === latest) return; // nur ein Versuch je Start
-    const files = ['./', 'app.js', 'logic.js', 'basics.js', 'portions.js', 'gym.js', 'foods.txt', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+    const files = ['./', 'app.js', 'logic.js', 'basics.js', 'fastfood.js', 'portions.js', 'gym.js', 'foods.txt', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
     const got = await Promise.all(files.map(get)), cache = await caches.open('trackfit');
     await Promise.all(files.map((f, i) => cache.put(new URL(f, location.href.split(/[?#]/)[0]).href, got[i])));
     sessionStorage.setItem('update', latest);
@@ -525,5 +537,4 @@ async function update(byHand) {
   } catch { if (byHand) toast('Aktualisieren hat nicht geklappt. Prüfe deine Internetverbindung.'); }
 }
 update();
-askPaste();
 loadFoods();
