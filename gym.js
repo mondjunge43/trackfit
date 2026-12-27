@@ -158,7 +158,7 @@ export function createGym(app) {
   // Tippen im Training speichert sofort, ohne die Seite neu zu zeichnen
   function store() {
     const s = session(), day = app.S.days[s.date], sid = 'gym-' + s.plan, had = day?.sport.find(x => x.id === sid);
-    // Erscheint so auch unter "Heute" und im Coaching
+    // Erscheint so auch unter "Heute"
     if (hasReps(s)) { if (!had) app.edit(s.date).sport.push({ id: sid, name: s.planName, kcal: 0 }); } else if (had) day.sport = day.sport.filter(x => x !== had);
     try { app.save(); $('#toast').replaceChildren(); } catch { app.toast('Nicht gespeichert: Der Speicher ist voll oder gesperrt.'); }
   }

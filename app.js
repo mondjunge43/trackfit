@@ -1,4 +1,4 @@
-import { uid, esc, num, parseHealth, report, nextRange, dayKey, toDate, shiftDay, total, stepKcal, fromOff, clean } from './logic.js';
+import { uid, esc, num, parseHealth, dayKey, toDate, shiftDay, total, stepKcal, fromOff, clean } from './logic.js';
 import basics from './basics.js';
 import { portions } from './portions.js';
 import { createGym } from './gym.js';
@@ -7,7 +7,7 @@ const $ = s => document.querySelector(s);
 // Interner Speichername, bleibt unverändert, damit vorhandene Einträge gefunden werden
 const KEY = 'trackeat';
 // Bei jeder Änderung an der App hier und in version.txt dieselbe neue Nummer eintragen
-const VERSION = '8';
+const VERSION = '9';
 const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,serving_size,categories_tags,nutriments';
 const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
@@ -27,7 +27,7 @@ function load() {
     return empty();
   }
 }
-let S = load(), today = dayKey(), day = today, tab = 'today', range = 90, rep = nextRange(S.report, today);
+let S = load(), today = dayKey(), day = today, tab = 'today', range = 90;
 const dayOf = key => S.days[key] || { food: [], water: 0, steps: 0, sport: [] };
 const edit = key => S.days[key] ||= dayOf(key);
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
@@ -151,28 +151,6 @@ function drawChart() {
   };
 }
 
-const wd = key => nice(key, { weekday: 'short', day: '2-digit', month: '2-digit' });
-function viewCoach() {
-  const r = report(S, rep.from, rep.to), noKg = r.rows.filter(x => !x.kg).length, noSteps = r.rows.filter(x => !x.steps).length;
-  const miss = [noKg && `Gewicht an ${noKg}`, noSteps && `Schritte an ${noSteps}`].filter(Boolean).join(', ');
-  return `<header class="band"><h1>Coaching</h1><p>${nice(rep.from)} bis ${nice(rep.to)}</p></header><div class="wrap">
-  <div class="macros"><div><small>Ø Gewicht</small><b>${r.kg ? kg(r.kg) + ' kg' : '–'}</b></div><div><small>Ø Schritte</small><b>${r.steps ? fmt(r.steps) : '–'}</b></div><div><small>Trainings</small><b>${r.sport}</b></div></div>
-  <section><h2>Zeitraum</h2><form data-form="range"><div class="two"><label>Von<input id="from" name="from" type="date" required max="${today}" value="${rep.from}"></label><label>Bis<input id="to" name="to" type="date" required max="${today}" value="${rep.to}"></label></div></form>
-    <div class="acts"><button class="btn" data-act="week" data-n="-7">‹ Woche zurück</button><button class="btn" data-act="week" data-n="7" ${shiftDay(rep.to, 7) > today ? 'disabled' : ''}>Woche vor ›</button></div></section>
-  <section><h2>Tage</h2><p class="dim">Tippe auf einen Tag, um ihn zu ergänzen.</p><table><thead><tr><th scope="col">Tag</th><th scope="col">Gewicht</th><th scope="col">Schritte</th><th scope="col">Training</th></tr></thead><tbody>
-    ${r.rows.map(x => `<tr><th scope="row"><button class="link" data-act="editDay" data-id="${x.key}">${wd(x.key)}</button></th><td>${x.kg ? kg(x.kg) : '–'}</td><td>${x.steps ? fmt(x.steps) : '–'}</td><td>${esc(x.sport.join(', ')) || '–'}</td></tr>`).join('')}</tbody></table></section>
-  <section><h2>An deinen Coach senden</h2>${miss ? `<p class="dim">Noch offen: ${miss} ${noKg + noSteps === 1 ? 'Tag' : 'Tagen'}.</p>` : ''}
-    <pre id="msg">${esc(message(r))}</pre><div class="acts"><button class="btn main" data-act="share">Als Nachricht teilen</button><button class="btn" data-act="copy">Text kopieren</button></div></section></div>`;
-}
-const message = r => [`Check-in ${nice(rep.from)} bis ${nice(rep.to)}`, '',
-  ...r.rows.map(x => `${wd(x.key)}: ${x.kg ? kg(x.kg) + ' kg' : 'Gewicht –'} | ${x.steps ? fmt(x.steps) + ' Schritte' : 'Schritte –'} | ${x.sport.length ? 'Training: ' + x.sport.join(', ') : 'kein Training'}`), '',
-  r.kg && `Ø Gewicht: ${kg(r.kg)} kg`, r.steps && `Ø Schritte: ${fmt(r.steps)}`, `Trainingseinheiten: ${r.sport}`].filter(x => x !== 0).join('\n');
-function setRange(from, to) {
-  rep = { from, to };
-  // Nur einen aktuellen Zeitraum merken, nicht das Nachschlagen alter Wochen
-  shiftDay(to, 7) > today ? mutate(() => { S.report = rep; }) : render();
-}
-
 function viewMore() {
   const G = S.goals, saved = [...S.meals.map(m => ({ ...m, kind: 'meals', sub: `Mahlzeit, ${fmt(total(m.items).kcal)} kcal` })), ...S.foods.map(f => ({ ...f, kind: 'foods', sub: `${fmt(f.kcal)} kcal pro 100 g` }))];
   return `<header class="band"><h1>Einstellungen</h1></header><div class="wrap">
@@ -199,7 +177,7 @@ function render() {
   }
   gym.sync();
   $('#tabs').hidden = tab === 'gym' && gym.busy();
-  $('#main').innerHTML = { today: viewToday, gym: gym.html, weight: viewWeight, coach: viewCoach, more: viewMore }[tab]();
+  $('#main').innerHTML = { today: viewToday, gym: gym.html, weight: viewWeight, more: viewMore }[tab]();
   for (const b of document.querySelectorAll('#tabs button')) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   drawChart();
   if (tab === 'gym') gym.after();
@@ -374,7 +352,6 @@ const ask = (title, form, fields, btn = 'Speichern') => { sheet(title, `<form da
 const close = () => $('#sheet').close();
 const without = (a, id) => a.filter(x => x.id !== id);
 const okKg = v => v >= 20 && v <= 400;
-const copy = async t => { try { await navigator.clipboard.writeText(t); toast('Kopiert'); } catch { toast('Kopieren hat nicht geklappt.'); } };
 async function sendFile(file) {
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name !== 'AbortError') toast('Teilen hat nicht geklappt.'); return false; }
@@ -463,17 +440,6 @@ const acts = {
   },
   shortcut: () => sendFile(shortcut),
   update: () => update(true),
-  copy: () => copy($('#msg').textContent),
-  share: async () => {
-    if (!navigator.share) return copy($('#msg').textContent);
-    try { await navigator.share({ text: $('#msg').textContent }); } catch (e) { if (e.name !== 'AbortError') toast('Teilen hat nicht geklappt. Nutze „Text kopieren“.'); }
-  },
-  week: d => setRange(shiftDay(rep.from, +d.n), shiftDay(rep.to, +d.n)),
-  editDay: d => {
-    const x = dayOf(d.id), v = S.weights[d.id];
-    ask(wd(d.id), 'dayfix', `<input type="hidden" name="key" value="${d.id}"><div class="two"><label>Gewicht in kg<input name="kg" ${DEC} value="${v ? String(v).replace('.', ',') : ''}"></label><label>Schritte<input name="steps" ${INT} value="${x.steps || ''}"></label></div>
-      <label>Training hinzufügen<input name="sport" maxlength="80" autocomplete="off" placeholder="z. B. Push, Beine, Laufen"></label>${x.sport.length ? `<p class="dim">Schon eingetragen: ${esc(x.sport.map(s => s.name).join(', '))}</p>` : ''}`);
-  },
   sport: () => ask('Training', 'sport', `<label>Art des Trainings<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Push, Beine, Laufen"></label><label>Verbrannte Kalorien (optional)<input name="kcal" ${INT}></label>`),
   delSport: d => mutate(() => { edit(day).sport = without(edit(day).sport, d.id); }, 'Training gelöscht'),
   delWeight: d => mutate(() => { delete S.weights[d.id]; }, 'Gewicht gelöscht'),
@@ -503,21 +469,6 @@ const forms = {
   meal: f => { close(); mutate(() => S.meals.push({ id: uid(), name: f.name.trim(), items: dayOf(day).food.filter(x => x.meal === meal).map(({ meal: _, ...x }) => x) }), 'Mahlzeit gespeichert'); },
   steps: f => { close(); setSteps(+f.steps); },
   sport: f => { close(); mutate(() => edit(day).sport.push({ id: uid(), name: f.name.trim(), kcal: +f.kcal }), 'Training eingetragen'); },
-  range: f => {
-    if (f.from > f.to) return toast('„Von“ muss vor „Bis“ liegen.');
-    if (shiftDay(f.from, 92) < f.to) return toast('Bitte höchstens drei Monate wählen.');
-    setRange(f.from, f.to);
-  },
-  dayfix: f => {
-    const v = num(f.kg), name = f.sport.trim();
-    if (f.kg && !okKg(v)) return toast('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.');
-    close();
-    mutate(() => {
-      if (f.kg) S.weights[f.key] = v; else delete S.weights[f.key];
-      if (+f.steps || S.days[f.key]) edit(f.key).steps = +f.steps;
-      if (name) edit(f.key).sport.push({ id: uid(), name, kcal: 0 });
-    }, 'Tag gespeichert');
-  },
   weight: f => { const v = num(f.kg); okKg(v) ? mutate(() => { S.weights[f.date] = v; }, 'Gewicht gespeichert') : toast('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.'); },
 };
 addEventListener('click', e => {
@@ -527,7 +478,6 @@ addEventListener('click', e => {
 });
 addEventListener('submit', e => { e.preventDefault(); forms[e.target.dataset.form](Object.fromEntries(new FormData(e.target))); });
 addEventListener('change', async e => {
-  if (e.target.form?.dataset.form === 'range') return e.target.form.requestSubmit();
   if (e.target.id !== 'file' || !e.target.files[0]) return;
   const file = e.target.files[0];
   e.target.value = '';
@@ -549,7 +499,6 @@ document.addEventListener('visibilitychange', () => {
   if (now === today) return;
   if (day === today) day = now;
   today = now;
-  rep = nextRange(S.report, today);
   render();
 });
 addEventListener('resize', () => { drawChart(); if (tab === 'gym' && !gym.busy()) gym.after(); });
