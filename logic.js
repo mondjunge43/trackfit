@@ -81,6 +81,44 @@ const list = (a, fn) => Array.isArray(a) ? a.filter(x => x && typeof x === 'obje
 const dated = (o, fn) => Object.fromEntries(Object.entries(o || {})
   .filter(([k, v]) => /^\d{4}-\d\d-\d\d$/.test(k) && v).map(([k, v]) => [k, fn(v)]));
 
+// ---------- Training ----------
+const orNull = v => v == null || v === '' || !(+v >= 0) || !Number.isFinite(+v) ? null : +v;
+const isDate = k => /^\d{4}-\d\d-\d\d$/.test(k);
+const word = (v, or) => String(v || or).slice(0, 80);
+function cleanGym(x) {
+  const sessions = {};
+  for (const [id, s] of Object.entries(x?.sessions || {})) {
+    if (!s || !s.plan || !(s.start || isDate(s.date))) continue;
+    sessions[id] = {
+      plan: String(s.plan), planName: word(s.planName, 'Training'), date: s.start ? '' : s.date, ...(s.start && { start: true }), ...(s.done && { done: true }),
+      entries: Object.fromEntries(Object.entries(s.entries || {}).filter(([, e]) => e).map(([k, e]) => [k, {
+        name: word(e.name, 'Übung'), target: pos(e.target) || 12, sets: list(e.sets, t => ({ w: orNull(t.w), r: orNull(t.r) })), ...(orNull(e.bumped) != null && { bumped: +e.bumped }),
+      }])),
+    };
+  }
+  return {
+    plans: list(x?.plans, p => ({
+      id: String(p.id || uid()), name: word(p.name, 'Plan'), icon: word(p.icon, 'brust'),
+      exercises: list(p.exercises, e => ({ id: String(e.id || uid()), name: word(e.name, 'Übung'), sets: Math.min(8, Math.max(1, Math.round(pos(e.sets)))), target: pos(e.target) || 12, block: String(e.block || '').slice(0, 40), weights: Array.isArray(e.weights) ? e.weights.map(orNull) : [] })),
+    })), sessions,
+  };
+}
+// Bis vier unter dem Ziel ist rot, ab dem Ziel grün, dazwischen gelb. Bei hohen Zielen ist der Spielraum fünf.
+export const repLevel = (r, target) => r == null ? '' : r >= target ? 'g' : r <= target - (target >= 15 ? 5 : 4) ? 'r' : 'y';
+export const gymSets = e => e.sets.map((s, i) => ({ ...s, n: i + 1 })).filter(s => s.r != null);
+export const hasReps = s => Object.values(s.entries).some(e => gymSets(e).length);
+// Alle Trainings mit Einträgen, Startwerte zuerst. Vergangene zählen auch, wenn "Beenden" vergessen wurde.
+export const gymDone = (gym, today) => Object.entries(gym.sessions).map(([id, s]) => ({ id, ...s }))
+  .filter(s => hasReps(s) && (s.start || s.done || s.date < today)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+export function gymSeries(gym, ex, today, from = '') {
+  return gymDone(gym, today).filter(s => !from || s.date >= from).map(s => {
+    const sets = s.entries[ex] ? gymSets(s.entries[ex]) : [];
+    if (!sets.length) return null;
+    const w = Math.max(...sets.map(x => x.w || 0));
+    return { date: s.date, w, top: Math.max(...sets.filter(x => (x.w || 0) === w).map(x => x.r)), reps: sets.map(x => x.r), vol: sets.reduce((n, x) => n + (x.w || 0) * x.r, 0) };
+  }).filter(Boolean);
+}
+
 // Baut den Datenbestand sauber neu auf, auch aus fremden Sicherungsdateien
 export function clean(x) {
   if (!x || typeof x !== 'object' || !x.goals || !x.days) throw Error('Keine Trackeat-Daten');
@@ -93,7 +131,7 @@ export function clean(x) {
       food: list(d.food, i => item({ ...i, meal: i.meal ?? 0 })), water: pos(d.water), steps: pos(d.steps),
       sport: list(d.sport, s => ({ id: String(s.id || uid()), name: String(s.name || 'Sport'), kcal: pos(s.kcal) })),
     })),
-    weights: dated(x.weights, pos),
+    weights: dated(x.weights, pos), gym: cleanGym(x.gym),
     ...(r && isDay(r.from) && isDay(r.to) && r.from <= r.to && { report: { from: r.from, to: r.to } }),
     backup: /^\d{4}-\d\d-\d\d$/.test(x.backup) ? x.backup : '',
   };

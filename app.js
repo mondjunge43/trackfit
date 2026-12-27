@@ -1,11 +1,12 @@
 import { uid, esc, num, parseHealth, report, nextRange, dayKey, toDate, shiftDay, total, stepKcal, fromOff, clean } from './logic.js';
 import basics from './basics.js';
 import { portions } from './portions.js';
+import { createGym } from './gym.js';
 
 const $ = s => document.querySelector(s);
 const KEY = 'trackeat';
 // Bei jeder Änderung an der App hier und in version.txt dieselbe neue Nummer eintragen
-const VERSION = '6';
+const VERSION = '7';
 const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,serving_size,categories_tags,nutriments';
 const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
@@ -55,6 +56,14 @@ function toast(msg, undo) {
   toastTimer = setTimeout(() => $('#toast').replaceChildren(), 6000);
 }
 
+// ---------- Training (gym.js) ----------
+const gym = createGym({
+  get S() { return S; }, get today() { return today; }, save, mutate, edit, toast,
+  render: (...a) => render(...a), sheet: (...a) => sheet(...a), close: () => close(), ask: (...a) => ask(...a), sendFile: f => sendFile(f),
+});
+// Einmal pro Woche ans Sichern erinnern
+const backupDue = () => Object.keys(S.days).some(k => k <= shiftDay(today, -7)) && (!S.backup || S.backup <= shiftDay(today, -7));
+
 // ---------- Ansichten ----------
 const qty = x => x.pcs ? `${fmt(x.g / x.piece, 2)} × ${esc(x.unit || 'Stück')}, ${fmt(x.g, 1)} g` : `${fmt(x.g, 1)} g`;
 const bar = (v, goal) => `<div class="bar" aria-hidden="true"><i style="width:${goal ? Math.min(100, v / goal * 100) : 0}%"></i></div>`;
@@ -82,7 +91,7 @@ function viewToday() {
       <button data-act="day" data-n="1" aria-label="Tag vor" ${day >= today ? 'disabled' : ''}>›</button></div>
     <div class="dial">${gauge(t.kcal, G.kcal)}<div class="left">${fmt(Math.abs(left))}<span>kcal ${left < 0 ? 'über dem Ziel' : 'übrig'}</span></div><p>${fmt(t.kcal)} von ${fmt(G.kcal)}</p></div>
     <div class="macros">${macro('Eiweiß', 'p')}${macro('Kohlenhydrate', 'c')}${macro('Fett', 'f')}</div></header>
-  <div class="wrap"><section class="meals"><h2>Mahlzeiten</h2>
+  <div class="wrap">${backupDue() ? `<section><div class="head"><h2>Zeit zum Sichern</h2><button class="btn main" data-act="export">Sichern</button></div><small>${S.backup ? `Zuletzt am ${nice(S.backup)}` : 'Noch keine Sicherung'}</small></section>` : ''}<section class="meals"><h2>Mahlzeiten</h2>
   ${MEALS.map((m, i) => {
     const items = d.food.filter(x => x.meal === i);
     const name = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[i]}"/></svg><span>${m}<small>${items.length ? `${fmt(total(items).kcal)} kcal` : 'Noch nichts eingetragen'}</small></span>`;
@@ -187,10 +196,12 @@ function render() {
       <div class="wrap"><section>${goalForm()}</section><section><button class="link" data-act="import">Sicherung wiederherstellen</button><input id="file" type="file" accept=".json,application/json" hidden></section></div>`;
     return;
   }
-  $('#tabs').hidden = false;
-  $('#main').innerHTML = { today: viewToday, weight: viewWeight, coach: viewCoach, more: viewMore }[tab]();
+  gym.sync();
+  $('#tabs').hidden = tab === 'gym' && gym.busy();
+  $('#main').innerHTML = { today: viewToday, gym: gym.html, weight: viewWeight, coach: viewCoach, more: viewMore }[tab]();
   for (const b of document.querySelectorAll('#tabs button')) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   drawChart();
+  if (tab === 'gym') gym.after();
 }
 
 // ---------- Dialoge ----------
@@ -234,7 +245,7 @@ function showHits(note = '') {
   const match = x => { const k = x.key || `${x.name} ${x.name.replace(/\s/g, '')}`.toLowerCase(); return words.every(w => has(k, w)); };
   const rank = x => { const k = key(x), w = words[0].replace(/(?<=.{4})e?n$/, ''); return (k.startsWith(w) ? 0 : k.includes(' ' + w) ? 100 : 200) + (/ roh$/.test(x.name) ? 0 : 5) + x.name.length; };
   const fresh = x => { const k = `${x.name}|${x.kcal}`; return !seen.has(k) && seen.add(k); };
-  const recent = Object.keys(S.days).sort().reverse().slice(0, 60).flatMap(k => S.days[k].food.slice().reverse());
+  const recent = Object.keys(S.days).sort().reverse().slice(0, 60).flatMap(k => S.days[k].food.filter(x => !x.id.startsWith('gym-')).reverse());
   const groups = [
     ['Eigene Mahlzeiten', S.meals.filter(match)],
     ['Zuletzt gegessen', recent.filter(match).filter(fresh).slice(0, q ? 5 : 20)],
@@ -383,7 +394,8 @@ function askPaste() {
 const setSteps = n => mutate(() => { edit(day).steps = n; }, 'Schritte gespeichert');
 
 const acts = {
-  tab: d => { tab = d.tab; render(); scrollTo(0, 0); },
+  ...gym.acts,
+  tab: d => { tab = d.tab; if (tab === 'gym') gym.home(); render(); scrollTo(0, 0); },
   day: d => { day = shiftDay(day, +d.n); render(); },
   range: d => { range = +d.n; render(); },
   fold: d => {
@@ -472,6 +484,7 @@ const acts = {
   },
 };
 const forms = {
+  ...gym.forms,
   goals: f => { const first = !S.goals.kcal; if (!+f.kcal) return toast('Bitte ein Kalorienziel über 0 eingeben.'); mutate(() => { for (const k in S.goals) S.goals[k] = num(f[k]) || 0; }, first ? '' : 'Ziele gespeichert'); scrollTo(0, 0); },
   search: searchOnline,
   code: f => lookup(f.code),
@@ -520,6 +533,8 @@ addEventListener('change', async e => {
   let next;
   try { next = clean(JSON.parse(await file.text())); } catch { return toast('Diese Datei ist keine gültige Trackeat-Sicherung.'); }
   if (Object.keys(S.days).length && !confirm('Alle aktuellen Einträge durch die Sicherung ersetzen?')) return;
+  // Eine Sicherung ohne Ziele soll schon eingetragene Ziele nicht löschen
+  if (!next.goals.kcal) next.goals = S.goals;
   mutate(() => { S = next; }, 'Sicherung wiederhergestellt');
 });
 // Zweites Fenster derselben App: dessen Stand übernehmen, statt ihn später zu überschreiben
@@ -536,9 +551,10 @@ document.addEventListener('visibilitychange', () => {
   rep = nextRange(S.report, today);
   render();
 });
-addEventListener('resize', drawChart);
+addEventListener('resize', () => { drawChart(); if (tab === 'gym' && !gym.busy()) gym.after(); });
 
 render();
+if (S.goals.kcal && gym.resumable()) { tab = 'gym'; gym.resume(); }
 if (localStorage.getItem(KEY + '-defekt') && !S.goals.kcal) toast('Gespeicherte Daten waren unlesbar. Bitte eine Sicherung wiederherstellen.');
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
@@ -550,12 +566,12 @@ async function update(byHand) {
     const latest = (await (await get('version.txt')).text()).trim();
     if (latest === VERSION) return byHand && toast('Du hast die neueste Version.');
     if (!byHand && sessionStorage.getItem('update') === latest) return; // nur ein Versuch je Start
-    const files = ['./', 'app.js', 'logic.js', 'basics.js', 'portions.js', 'foods.txt', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+    const files = ['./', 'app.js', 'logic.js', 'basics.js', 'portions.js', 'gym.js', 'foods.txt', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
     const got = await Promise.all(files.map(get)), cache = await caches.open('trackeat');
     await Promise.all(files.map((f, i) => cache.put(new URL(f, location.href.split(/[?#]/)[0]).href, got[i])));
     sessionStorage.setItem('update', latest);
     // Nie mitten in einer Eingabe neu laden, dann gilt die neue Version ab dem nächsten Start
-    if (byHand || (!$('#sheet').open && !document.activeElement?.matches('input'))) location.reload();
+    if (byHand || (!(tab === 'gym' && gym.busy()) && !$('#sheet').open && !document.activeElement?.matches('input'))) location.reload();
   } catch { if (byHand) toast('Aktualisieren hat nicht geklappt. Prüfe deine Internetverbindung.'); }
 }
 update();

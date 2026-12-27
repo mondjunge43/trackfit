@@ -1,6 +1,6 @@
 <!DOCTYPE html><meta charset="utf-8"><title>Tests</title><pre id="o">läuft …</pre>
 <script type="module">
-import { parseSteps, parseHealth, report, nextRange, shiftDay, total, fromOff, clean, esc, num } from './logic.js';
+import { parseSteps, parseHealth, report, nextRange, shiftDay, total, fromOff, clean, esc, num, repLevel, gymDone, gymSeries } from './logic.js';
 import basics from './basics.js';
 import { portions } from './portions.js';
 const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(`${JSON.stringify(a)} statt ${JSON.stringify(b)}`); };
@@ -29,6 +29,11 @@ try {
   eq(clean(JSON.parse(JSON.stringify(s))), s);
   eq([s.days['2026-01-01'].food[0].pcs, clean({ goals: {}, days: {}, foods: [{ name: 'B', pcs: true }] }).foods[0].pcs], [true, false]);
   eq(clean({ goals: {}, days: {}, report: { from: '2026-01-01', to: '<b>' } }).report, undefined);
+  eq([[8, 12], [9, 12], [12, 12], [10, 15], [11, 15], [15, 20], [null, 12]].map(a => repLevel(...a)), ['r', 'y', 'g', 'r', 'y', 'r', '']);
+  const gym = clean({ goals: {}, days: {}, gym: { plans: [{ id: 'a', name: 'A', exercises: [{ id: 'x', name: 'X', sets: 2, target: 12, weights: [10, 'q'] }] }], sessions: {
+    s: { plan: 'a', start: true, entries: { x: { sets: [{ w: 5, r: 10 }] } } }, t: { plan: 'a', date: '2026-01-02', entries: { x: { sets: [{ w: 10, r: 8 }, { w: 7.5, r: 12 }, { w: 7.5, r: null }] } } }, u: { plan: 'a', date: '2026-01-03', entries: { x: { sets: [{ w: 9, r: 9 }] } } }, böse: { plan: 'a', date: 'x' } } } }).gym;
+  eq([gym.plans[0].exercises[0].weights, Object.keys(gym.sessions), gymDone(gym, '2026-01-03').map(x => x.id)], [[10, null], ['s', 't', 'u'], ['s', 't']]);
+  eq(gymSeries(gym, 'x', '2026-01-03')[1], { date: '2026-01-02', w: 10, top: 8, reps: [8, 12], vol: 170 });
   let bad = 0; for (const x of [null, [], {}, 'a']) try { clean(x); } catch { bad++; } eq(bad, 4);
   // Kalorien der Grundlebensmittel müssen grob zu den Makros passen (Alkohol und Ballaststoffe ausgenommen)
   eq(basics.filter(b => [b.kcal, b.p, b.c, b.f, b.g].some(Number.isNaN)), []);
