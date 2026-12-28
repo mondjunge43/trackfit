@@ -217,3 +217,19 @@ select:focus { outline: none; border-color: var(--ink); }
 .week b { text-align: right; font-weight: 600; }
 .week b small { font-weight: 400; }
 .week ~ small { display: block; margin-top: 12px; }
+
+/* Das iPhone gibt Datumsfeldern sonst eine eigene Breite und Höhe */
+.two > * { min-width: 0; }
+.two input { height: 50px; }
+input[type=date] { appearance: none; -webkit-appearance: none; min-width: 0; max-width: 100%; padding: 0 9px; line-height: 48px; font-size: 16px; letter-spacing: -.02em; text-align: left; overflow: hidden; white-space: nowrap; }
+input[type=date]::-webkit-date-and-time-value { margin: 0; text-align: left; }
+.seg button { white-space: nowrap; }
+@media (max-width: 374px) {
+  .two { column-gap: 10px; }
+  .seg button { padding: 0 7px; font-size: 13px; }
+  .seg.wide button { padding: 0; }
+}
+@media (max-width: 374px) {
+  #tabs button { font-size: 10px; letter-spacing: -.03em; }
+  .acts [data-act=water] { flex: 1 1 0; padding-inline: 4px; font-size: 15px; letter-spacing: -.02em; white-space: nowrap; }
+}

@@ -1,4 +1,4 @@
-import { uid, esc, num, dayKey, toDate, shiftDay, total, avg7, weeks, stepKcal, fromOff, clean } from './logic.js';
+import { uid, esc, num, dayKey, toDate, shiftDay, total, avg7, weeks, fromOff, clean } from './logic.js';
 import basics from './basics.js';
 import fastfood from './fastfood.js';
 import { portions } from './portions.js';
@@ -8,7 +8,7 @@ const $ = s => document.querySelector(s);
 // Interner Speichername, bleibt unverändert, damit vorhandene Einträge gefunden werden
 const KEY = 'trackeat';
 // Bei jeder Änderung an der App hier und in version.txt dieselbe neue Nummer eintragen
-const VERSION = '10';
+const VERSION = '11';
 const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,serving_size,categories_tags,nutriments';
 const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
@@ -86,7 +86,6 @@ const unfolded = new Set(); // aufgeklappte Mahlzeiten, zu Beginn sind alle zu
 function viewToday() {
   const d = dayOf(day), t = total(d.food), G = S.goals, left = Math.round(G.kcal - t.kcal), ran = Math.round((d.km || 0) * KM), w = lastWeight(day);
   const label = day === today ? 'Heute' : day === shiftDay(today, -1) ? 'Gestern' : nice(day, { weekday: 'short', day: 'numeric', month: 'long' });
-  const burned = (w ? stepKcal(d.steps, w) : 0) + d.sport.reduce((s, x) => s + x.kcal, 0);
   const macro = (n, k) => `<div><small>${n}</small><b>${fmt(t[k])} g</b>${G[k] ? `<small>von ${fmt(G[k])} g</small>${bar(t[k], G[k])}` : ''}</div>`;
   const of = (v, goal, unit = '') => `<b>${v}<small>${goal ? ` von ${goal}` : ''}${unit}</small></b>`;
   return `<header class="band">
@@ -112,10 +111,7 @@ function viewToday() {
 ${d.steps ? '<div class="acts"><button class="btn" data-act="steps">Ändern</button></div>' : `<form class="quick" data-form="steps"><input name="steps" required ${INT} placeholder="Anzahl" aria-label="Schritte an diesem Tag"><button class="btn">Speichern</button></form>`}</section>
   <section><div class="head"><h2>Laufen</h2>${ran ? of(fmt(d.km, 2), '', ' km') : ''}</div>
     ${ran ? `<p class="ran-text">${fmt(ran)} kcal erlaufen</p><div class="acts"><button class="btn" data-act="km">Ändern</button></div>` : `<form class="quick" data-form="km"><input name="km" required ${DEC} placeholder="in km" aria-label="Gelaufene Kilometer"><button class="btn">Speichern</button></form>`}</section>
-  <section><div class="head"><h2>Training</h2><button class="plus" data-act="sport" aria-label="Training eintragen"></button></div>
-    ${d.sport.map(x => `<div class="row"><span>${esc(x.name)}${x.kcal ? `<small>${fmt(x.kcal)} kcal</small>` : ''}</span><button class="link" data-act="delSport" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('')}
-    ${burned ? `<small>Rund ${fmt(burned)} kcal durch Schritte und Training verbrannt. Zählt nicht zum Tagesbudget.</small>` : ''}
-    ${d.steps && !w ? '<small>Trage dein Gewicht ein, dann schätzt die App den Verbrauch deiner Schritte.</small>' : ''}</section></div>`;
+  ${d.sport.length ? `<section><h2>Training</h2>${d.sport.map(x => `<div class="row"><span>${esc(x.name)}${x.kcal ? `<small>${fmt(x.kcal)} kcal</small>` : ''}</span>${x.id.startsWith('gym-') ? '<b class="ran-text" style="margin:0">Geschafft</b>' : `<button class="link" data-act="delSport" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button>`}</div>`).join('')}</section>` : ''}</div>`;
 }
 
 function viewWeight() {
@@ -439,7 +435,6 @@ const acts = {
   steps: () => ask('Schritte', 'steps', `<label>Schritte an diesem Tag<input name="steps" required ${INT} value="${dayOf(day).steps || ''}"></label>`),
   km: () => ask('Laufen', 'km', `<label>Gelaufene Kilometer<input name="km" ${DEC} value="${String(dayOf(day).km || '').replace('.', ',')}"></label><p class="dim" style="margin-top:12px">Zum Löschen das Feld leeren.</p>`),
   update: () => update(true),
-  sport: () => ask('Training', 'sport', `<label>Art des Trainings<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Push, Beine, Laufen"></label><label>Verbrannte Kalorien (optional)<input name="kcal" ${INT}></label>`),
   delSport: d => mutate(() => { edit(day).sport = without(edit(day).sport, d.id); }, 'Training gelöscht'),
   delWeight: d => mutate(() => { delete S.weights[d.id]; }, 'Gewicht gelöscht'),
   delSaved: d => mutate(() => { S[d.kind] = without(S[d.kind], d.id); }, 'Gelöscht'),
@@ -481,7 +476,6 @@ const forms = {
     if ($('#sheet').open) close();
     mutate(() => { edit(day).km = n; }, n ? `Stark! ${fmt(n * KM)} kcal erlaufen` : 'Lauf gelöscht');
   },
-  sport: f => { close(); mutate(() => edit(day).sport.push({ id: uid(), name: f.name.trim(), kcal: +f.kcal }), 'Training eingetragen'); },
   weight: f => { const v = num(f.kg); okKg(v) ? mutate(() => { S.weights[f.date] = v; }, 'Gewicht gespeichert') : toast('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.'); },
 };
 addEventListener('click', e => {

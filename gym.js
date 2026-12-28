@@ -6,12 +6,6 @@ const PAUSE = 150, TIMER = 'trackeat-pause', SOUND = 'trackeat-ton', TARGETS = [
 const val = n => n == null ? '' : String(Math.round(n * 100) / 100).replace('.', ',');
 const de = (n, d = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: d });
 const short = k => k ? toDate(k).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' }) : 'Start';
-const ICONS = {
-  brust: 'M2 12h20M5 9v6M8 6.500v11M16 6.500v11M19 9v6', ruecken: 'M12 2v5M3 10.500 6 7h12l3 3.500M12 12v6M8 18h8M9 21.500h6',
-  schulter: 'M8.800 9.200a4.300 4.300 0 1 1 6.400 0M8.800 9.200a6.600 6.600 0 1 0 6.400 0z', arme: 'M9.500 14.500l5-5M6 12.500l5.500 5.500M3.500 15l5.500 5.500M12.500 6l5.500 5.500M15 3.500l5.500 5.500',
-  beine: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5',
-};
-const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k] || ICONS.brust}"/></svg>`;
 const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const PLAY = '<path d="M8 5l11 7-11 7z" fill="currentColor"/>', HOLD = '<path d="M9 5.500v13M15 5.500v13" stroke-width="3"/>', SKIP = '<path d="M5 5l10 7-10 7z" fill="currentColor"/><path d="M19 5.500v13" stroke-width="2.500"/>';
 const VOICE = '<path d="M4 9.500h3.500L12 5.500v13l-4.500-4H4z"/>';
@@ -33,7 +27,7 @@ export function createGym(app) {
     return `<header class="band"><h1>Training</h1><p>${last ? `Zuletzt ${esc(last.planName)} am ${short(last.date)}` : 'Wähle einen Plan und leg los.'}</p></header><div class="wrap">
     <section class="meals"><h2>Deine Pläne</h2>${plans().map(p => {
       const d = lastOf(p);
-      return `<div class="meal"><button class="fold go" data-act="gymOpen" data-id="${esc(p.id)}">${icon(p.icon)}<span>${esc(p.name)}<small>${p.exercises.length} Übungen, ${sets(p)} Sätze</small><small>${d ? `Zuletzt am ${short(d)}` : 'Noch kein Training'}</small></span><i class="chev"></i></button></div>`;
+      return `<div class="meal"><button class="fold go" data-act="gymOpen" data-id="${esc(p.id)}"><span>${esc(p.name)}<small>${p.exercises.length} Übungen, ${sets(p)} Sätze</small><small>${d ? `Zuletzt am ${short(d)}` : 'Noch kein Training'}</small></span><i class="chev"></i></button></div>`;
     }).join('') || '<p class="dim">Noch keine Pläne. Lege unten einen an oder stelle deine Sicherung wieder her.</p>'}</section>
     <section><div class="acts" style="margin-top:0"><button class="btn" data-act="gymHist">Verlauf</button><button class="btn" data-act="gymEdit">Pläne bearbeiten</button></div></section></div>`;
   }
