@@ -39,6 +39,7 @@ try {
   const F = kcal => ({ food: [{ kcal, p: 10, c: 0, f: 0, g: 100 }] });
   eq(weeks({ weights: { '2026-12-20': 80, '2026-12-21': 82, '2026-12-27': 83 }, days: { '2026-12-21': F(2000), '2026-12-22': F(3000), '2026-12-27': F(500) } }, '2026-12-27', 3),
     [{ from: '2026-12-21', to: '2026-12-27', kg: 82.5, n: 2, kcal: 2500, p: 10, diff: 2.5 }, { from: '2026-12-14', to: '2026-12-20', kg: 80, n: 0, kcal: 0, p: 0, diff: null }]);
+  eq(clean({ goals: {}, days: {}, gym: { hangs: [{ id: 'a', date: '2026-12-31', s: 45 }, { id: 'b', date: 'x', s: 9 }, { id: 'c', date: '2026-12-31', s: 0 }] } }).gym.hangs, [{ id: 'a', date: '2026-12-31', s: 45 }]);
   let bad = 0; for (const x of [null, [], {}, 'a']) try { clean(x); } catch { bad++; } eq(bad, 4);
   // Kalorien der Grundlebensmittel müssen grob zu den Makros passen (Alkohol und Ballaststoffe ausgenommen)
   eq(basics.filter(b => [b.kcal, b.p, b.c, b.f, b.g].some(Number.isNaN)), []);

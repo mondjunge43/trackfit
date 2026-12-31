@@ -8,7 +8,7 @@ const $ = s => document.querySelector(s);
 // Interner Speichername, bleibt unverändert, damit vorhandene Einträge gefunden werden
 const KEY = 'trackeat';
 // Bei jeder Änderung an der App hier und in version.txt dieselbe neue Nummer eintragen
-const VERSION = '11';
+const VERSION = '12';
 const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,serving_size,categories_tags,nutriments';
 const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
@@ -107,8 +107,6 @@ function viewToday() {
     ${S.weights[day] ? '' : `<form class="quick" data-form="weight"><input type="hidden" name="date" value="${day}"><input name="kg" required ${DEC} placeholder="${w ? `zuletzt ${kg(w)} kg` : 'in kg'}" aria-label="Gewicht in kg"><button class="btn">Speichern</button></form>`}</section>
   <section><div class="head"><h2>Wasser</h2>${of(fmt(d.water / 1000, 2), G.water && fmt(G.water / 1000, 2), ' l')}</div>${G.water ? bar(d.water, G.water) : ''}
     <div class="acts"><button class="btn" data-act="water" data-n="-250" ${d.water ? '' : 'disabled'} aria-label="250 ml abziehen">− 250</button><button class="btn" data-act="water" data-n="250">+ 250 ml</button><button class="btn" data-act="water" data-n="500">+ 500 ml</button></div></section>
-  <section><div class="head"><h2>Schritte</h2>${of(fmt(d.steps), G.steps && fmt(G.steps))}</div>${G.steps ? bar(d.steps, G.steps) : ''}
-${d.steps ? '<div class="acts"><button class="btn" data-act="steps">Ändern</button></div>' : `<form class="quick" data-form="steps"><input name="steps" required ${INT} placeholder="Anzahl" aria-label="Schritte an diesem Tag"><button class="btn">Speichern</button></form>`}</section>
   <section><div class="head"><h2>Laufen</h2>${ran ? of(fmt(d.km, 2), '', ' km') : ''}</div>
     ${ran ? `<p class="ran-text">${fmt(ran)} kcal erlaufen</p><div class="acts"><button class="btn" data-act="km">Ändern</button></div>` : `<form class="quick" data-form="km"><input name="km" required ${DEC} placeholder="in km" aria-label="Gelaufene Kilometer"><button class="btn">Speichern</button></form>`}</section>
   ${d.sport.length ? `<section><h2>Training</h2>${d.sport.map(x => `<div class="row"><span>${esc(x.name)}${x.kcal ? `<small>${fmt(x.kcal)} kcal</small>` : ''}</span>${x.id.startsWith('gym-') ? '<b class="ran-text" style="margin:0">Geschafft</b>' : `<button class="link" data-act="delSport" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button>`}</div>`).join('')}</section>` : ''}</div>`;
@@ -172,7 +170,7 @@ function viewMore() {
 }
 const goalForm = () => {
   const f = (k, l, a) => `<label>${l}<input name="${k}" ${a} value="${S.goals[k] ? String(S.goals[k]).replace('.', ',') : ''}"></label>`;
-  return `<form data-form="goals">${f('kcal', 'Kalorien pro Tag (kcal)', INT + ' required')}<div class="two">${f('p', 'Eiweiß (g)', INT)}${f('c', 'Kohlenhydrate (g)', INT)}${f('f', 'Fett (g)', INT)}${f('water', 'Wasser (ml)', INT)}${f('steps', 'Schritte', INT)}${f('weight', 'Zielgewicht (kg)', DEC)}</div>
+  return `<form data-form="goals">${f('kcal', 'Kalorien pro Tag (kcal)', INT + ' required')}<div class="two">${f('p', 'Eiweiß (g)', INT)}${f('c', 'Kohlenhydrate (g)', INT)}${f('f', 'Fett (g)', INT)}${f('water', 'Wasser (ml)', INT)}${f('weight', 'Zielgewicht (kg)', DEC)}</div>
     <div class="acts"><button class="btn main">Ziele speichern</button></div></form>`;
 };
 
@@ -389,7 +387,6 @@ async function sendFile(file) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   return true;
 }
-const setSteps = n => mutate(() => { edit(day).steps = n; }, 'Schritte gespeichert');
 
 const acts = {
   ...gym.acts,
@@ -432,7 +429,6 @@ const acts = {
   delEntry: () => { close(); mutate(() => { edit(day).food = without(edit(day).food, entryId); }, 'Eintrag gelöscht'); },
   saveMeal: d => { meal = +d.meal; ask('Eigene Mahlzeit', 'meal', '<label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Mein Müsli"></label>'); },
   water: d => mutate(() => { edit(day).water = Math.max(0, dayOf(day).water + +d.n); }),
-  steps: () => ask('Schritte', 'steps', `<label>Schritte an diesem Tag<input name="steps" required ${INT} value="${dayOf(day).steps || ''}"></label>`),
   km: () => ask('Laufen', 'km', `<label>Gelaufene Kilometer<input name="km" ${DEC} value="${String(dayOf(day).km || '').replace('.', ',')}"></label><p class="dim" style="margin-top:12px">Zum Löschen das Feld leeren.</p>`),
   update: () => update(true),
   delSport: d => mutate(() => { edit(day).sport = without(edit(day).sport, d.id); }, 'Training gelöscht'),
@@ -469,7 +465,6 @@ const forms = {
     if (mutate(() => { S.foods = S.foods.filter(o => x.code ? o.code !== x.code : o.name !== x.name || o.code).concat(x); })) sheetAmount(x);
   },
   meal: f => { close(); mutate(() => S.meals.push({ id: uid(), name: f.name.trim(), items: dayOf(day).food.filter(x => x.meal === meal).map(({ meal: _, ...x }) => x) }), 'Mahlzeit gespeichert'); },
-  steps: f => { if ($('#sheet').open) close(); setSteps(+f.steps); },
   km: f => {
     const n = num(f.km) || 0;
     if (n > 200) return toast('Bitte die Kilometer prüfen.');

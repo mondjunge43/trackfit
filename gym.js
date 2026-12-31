@@ -2,6 +2,7 @@
 import { uid, esc, num, toDate, shiftDay, repLevel, gymSets, gymSeries, gymDone, hasReps } from './logic.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const LEAD = 5, GRAB = 5; // Dead Hang: Sekunden zum Anhängen und zum Loslassen, bevor gestoppt wird
 const PAUSE = 150, TIMER = 'trackeat-pause', SOUND = 'trackeat-ton', TARGETS = [8, 10, 12, 15, 20];
 const val = n => n == null ? '' : String(Math.round(n * 100) / 100).replace('.', ',');
 const de = (n, d = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: d });
@@ -15,6 +16,7 @@ const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localSt
 // app: Verbindung zur Haupt-App (S, today, save, mutate, render, sheet, close, toast, sendFile)
 export function createGym(app) {
   let view = 'list', plan = null, id = '', editId = '', exId = '', chosen = '', range = 0, manual = '', active = '';
+  let hang = { state: 'off' }, awake;
   let timer = { state: 'ready', left: PAUSE, end: 0 }, tick = 0, audio, sound = read(SOUND) !== false;
   const G = () => app.S.gym, plans = () => G().plans, session = () => G().sessions[id];
   const busy = () => view === 'train';
@@ -75,12 +77,14 @@ export function createGym(app) {
     const shade = i => { const f = n > 1 ? i / (n - 1) : 1; return `rgb(${[[143, 255], [0, 50], [19, 70]].map(([a, b]) => Math.round(a + (b - a) * f)).join()})`; };
     return `${top(esc(plan.name), '', `<button data-act="gymSound" aria-label="Ton" aria-pressed="${sound}"></button>`)}<div class="wrap training">
     ${cards || '<section><p class="dim">Dieser Plan hat noch keine Übungen.</p></section>'}
+    <section id="gym-hang"><h2>Dead Hang</h2><div class="hang-info"></div><div class="acts"><button class="btn" data-act="hangStart">Start</button></div></section>
     <button class="btn" id="gym-end" data-act="gymEnd">Training beenden</button></div>
     <footer class="dock"><div><button data-act="gymSkip" aria-label="Pause überspringen">${svg(SKIP)}</button>
       <div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true">${Array.from({ length: n }, (_, i) => `<path class="track" ${arc(i)}/><path class="seg-fill" ${arc(i)} style="stroke:${shade(i)}"/>`).join('')}
         <circle class="t-track" cx="100" cy="100" r="66"/><circle class="t-fill" cx="100" cy="100" r="66" pathLength="100" transform="rotate(-90 100 100)"/><circle class="pearl" cx="100" cy="34" r="5"/></svg>
         <div class="mid" role="timer"><b></b><span></span></div></div>
-      <button data-act="gymPlay"></button></div></footer>`;
+      <button data-act="gymPlay"></button></div></footer>
+    <div class="hang" role="dialog" aria-label="Dead Hang" hidden></div>`;
   }
   function paintEx(x) {
     const box = $$('.ex').find(c => c.dataset.x === x.id), e = entry(x);
@@ -109,10 +113,11 @@ export function createGym(app) {
     $('.t-fill').style.opacity = part ? 1 : 0;
     $('.pearl').setAttribute('cx', 100 + 66 * Math.sin(a)); $('.pearl').setAttribute('cy', 100 - 66 * Math.cos(a));
     $('.mid b').textContent = `${Math.floor(timer.left / 60)}:${String(timer.left % 60).padStart(2, '0')}`;
-    $('.mid span').textContent = full ? 'Alle Sätze geschafft' : timer.state === 'zero' ? 'Nächster Satz' : `${done} von ${list.length} Sätzen`;
+    $('.mid span').textContent = full ? 'Geschafft' : timer.state === 'zero' ? 'Weiter' : `${done} von ${list.length}`;
     const b = $('[data-act=gymPlay]'), run = timer.state === 'run';
     if (b.dataset.run !== String(run)) { b.dataset.run = run; b.innerHTML = svg(run ? HOLD : PLAY); b.setAttribute('aria-label', run ? 'Pause anhalten' : 'Pause starten'); }
-    $('#gym-end').classList.toggle('main', full);
+    $('[data-act=hangStart]').classList.toggle('main', full && !hungToday());
+    $('#gym-end').classList.toggle('main', full && hungToday());
   }
   function paintSound() {
     const b = $('[data-act=gymSound]');
@@ -131,11 +136,11 @@ export function createGym(app) {
     if (!left) { timer.state = 'zero'; keep(); if (Date.now() - timer.end < 5000) beep(); }
     paintDial();
   }
-  function beep() {
-    try { navigator.vibrate?.([300, 150, 300]); } catch { }
+  function beep(tones = [[0, 880], [.35, 880], [.7, 1320]]) {
+    try { navigator.vibrate?.(tones.length > 1 ? [300, 150, 300] : 120); } catch { }
     if (!sound || !audio) return;
     try {
-      for (const [d, f] of [[0, 880], [.35, 880], [.7, 1320]]) {
+      for (const [d, f] of tones) {
         const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + d;
         o.frequency.value = f; o.connect(g).connect(audio.destination);
         g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.4, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .25);
@@ -179,8 +184,47 @@ export function createGym(app) {
     e.target.value = f.reps ? s.r ?? '' : val(s.w);
     e.target.dataset.was = e.target.value;
     if (!f.reps || was || s.r == null) return;
-    if (all().every(x => x.r != null)) { reset(); $('#gym-end').scrollIntoView({ block: 'center', behavior: 'smooth' }); } else { start(); mark(true); }
+    if (all().every(x => x.r != null)) { reset(); $('#gym-hang').scrollIntoView({ block: 'center', behavior: 'smooth' }); } else { start(); mark(true); }
   });
+
+  // ---------- Dead Hang ----------
+  const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const bestHang = () => Math.max(0, ...G().hangs.map(h => h.s)), hungToday = () => G().hangs.some(h => h.date === app.today);
+  function paintHang() {
+    const b = bestHang(), now = G().hangs.filter(h => h.date === app.today).at(-1);
+    $('.hang-info').innerHTML = (b ? `<div class="macros two-up"><div><small>Bestzeit</small><b>${clock(b)}</b></div><div><small>Ziel</small><b>${clock(b + 1)}</b></div></div>` : '<p class="dim">Häng dich beim ersten Mal so lange an die Stange, wie du kannst. Ab dann ist das Ziel immer 1 Sekunde mehr.</p>')
+      + (now ? `<p class="ran-text">Heute ${clock(now.s)} geschafft</p>` : '');
+    $('[data-act=hangStart]').textContent = now ? 'Noch einmal' : 'Start';
+  }
+  // Der Bildschirm soll beim Hängen nicht ausgehen
+  const wake = async on => { try { if (on) awake = await navigator.wakeLock.request('screen'); else { await awake?.release(); awake = null; } } catch { } };
+  function openHang() {
+    const box = $('.hang'), h = hang;
+    box.hidden = h.state === 'off';
+    if (box.hidden) return;
+    const acts = { lead: '<button class="btn" data-act="hangOff">Abbrechen</button>', run: '<button class="btn main stop" data-act="hangStop">Stopp</button>',
+      done: `<div class="acts"><button class="btn" data-act="hangStart">Noch einmal</button><button class="btn main" data-act="hangOff">Fertig</button></div>${h.id ? '<button class="link" data-act="hangDrop">Zeit nicht speichern</button>' : ''}` }[h.state];
+    box.innerHTML = `<h2>Dead Hang</h2><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="h-track" cx="100" cy="100" r="88"/><circle class="h-fill" cx="100" cy="100" r="88" pathLength="100" transform="rotate(-90 100 100)"/></svg><div class="mid"><b></b><span></span></div></div><p></p><div class="hang-acts">${acts}</div>`;
+    paintRun();
+  }
+  function paintRun() {
+    const h = hang, box = $('.hang'), t = (Date.now() - h.from) / 1000, goal = h.goal;
+    if (!box || box.hidden) return;
+    const set = (big, small, note, part) => { box.querySelector('b').textContent = big; box.querySelector('span').textContent = small; box.querySelector('p').textContent = note; box.querySelector('.h-fill').style.strokeDasharray = `${Math.min(1, part) * 100} 200`; };
+    box.classList.toggle('won', !!goal && (h.state === 'run' ? t >= goal : h.state === 'done' && h.s >= goal));
+    if (h.state === 'lead') set(Math.ceil(LEAD - t), 'Anhängen', goal ? `Ziel ${clock(goal)}` : 'Gleich geht es los', 1 - t / LEAD);
+    if (h.state === 'run') set(clock(Math.floor(t)), goal ? t >= goal ? 'Ziel geschafft!' : `Ziel ${clock(goal)}` : 'Halten!', 'Erst loslassen, dann stoppen. 5 Sekunden werden abgezogen.', goal ? t / goal : 1);
+    if (h.state === 'done') set(clock(h.s), 'gehangen', !h.id ? 'Zu kurz, nicht gespeichert.' : !goal ? `Gespeichert. Nächstes Ziel: ${clock(h.s + 1)}` : h.s >= goal ? `Neue Bestzeit! Nächstes Ziel: ${clock(h.s + 1)}` : `Gespeichert. Es fehlten ${goal - h.s} ${goal - h.s === 1 ? 'Sekunde' : 'Sekunden'} zum Ziel.`, goal ? h.s / goal : 1);
+  }
+  function stepHang() {
+    const h = hang;
+    if (h.state !== 'lead' && h.state !== 'run') return;
+    const t = (Date.now() - h.from) / 1000;
+    if (h.state === 'lead' && t >= LEAD) { hang = { ...h, state: 'run', from: h.from + LEAD * 1000 }; beep([[0, 1320]]); return openHang(); }
+    if (h.state === 'lead' && Math.ceil(LEAD - t) <= 3 && h.tick !== Math.ceil(LEAD - t)) { h.tick = Math.ceil(LEAD - t); beep([[0, 660]]); }
+    if (h.state === 'run' && h.goal && t >= h.goal && !h.rang) { h.rang = true; beep(); }
+    paintRun();
+  }
 
   // ---------- Verlauf ----------
   const exercises = () => plans().flatMap(p => p.exercises);
@@ -194,6 +238,7 @@ export function createGym(app) {
       ${pts.length ? '<div id="gym-chart"></div><small>Linie: Gewicht. Balken: Wiederholungen im Schnitt.</small>' : '<p class="dim" style="margin-top:14px">Noch keine Einträge in diesem Zeitraum.</p>'}</section>
     ${pts.length ? `<div class="macros">${tile('Bestwert', `${val(best.w)} kg`, `× ${best.top} Wdh.`)}${tile('Steigerung', `${up > 0 ? '+' : ''}${val(up)} kg`, pts[0].w ? `${up > 0 ? '+' : ''}${Math.round(up / pts[0].w * 100)} %` : '')}${tile('Volumen', `${de(pts.at(-1).vol, 0)} kg`, vol == null ? '' : `${vol > 0 ? '+' : ''}${vol} %`)}</div>
     <section><h2>Einheiten</h2>${pts.slice().reverse().map(p => `<div class="row"><span>${val(p.w)} kg<small>${p.date ? toDate(p.date).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Startwerte'}</small></span><b>${p.reps.join(' · ')} Wdh.</b></div>`).join('')}</section>` : ''}
+    ${G().hangs.length ? `<section><div class="head"><h2>Dead Hang</h2><b>${clock(bestHang())}<small> Bestzeit</small></b></div>${G().hangs.slice(-10).reverse().map(h => `<div class="row"><span>${clock(h.s)}<small>${toDate(h.date).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' })}</small></span><button class="link" data-act="hangDel" data-id="${esc(h.id)}" aria-label="${clock(h.s)} löschen">Löschen</button></div>`).join('')}</section>` : ''}
     <section><div class="acts" style="margin-top:0"><button class="btn" data-act="gymCsv">Alle Trainings als Tabelle (CSV)</button></div></section></div>`;
   }
   function chart() {
@@ -239,7 +284,7 @@ export function createGym(app) {
     html: () => ({ list: viewList, train: viewTrain, hist: viewHist, edit: viewEdit })[view](),
     after() {
       clearInterval(tick);
-      if (busy()) { ensure(); plan.exercises.forEach(paintEx); mark(); paintSound(); paintDial(); tick = setInterval(step, 250); }
+      if (busy()) { ensure(); plan.exercises.forEach(paintEx); mark(); paintSound(); paintDial(); paintHang(); openHang(); tick = setInterval(() => { step(); stepHang(); }, 100); }
       chart();
     },
     // Nach Rückgängig, Wiederherstellen oder Neustart: Verweise auf den neuen Datenbestand holen
@@ -260,6 +305,18 @@ export function createGym(app) {
       gymEdit: () => { editId = edited() ? editId : plans()[0]?.id || ''; go('edit'); },
       gymRange: d => { range = +d.n; app.render(); },
       gymSound: () => { sound = !sound; write(SOUND, sound); paintSound(); },
+      hangStart: () => { if (busy()) { reset(); hang = { state: 'lead', from: Date.now(), goal: bestHang() && bestHang() + 1 }; wake(true); openHang(); } },
+      hangStop: () => {
+        if (hang.state !== 'run') return;
+        const s = Math.floor((Date.now() - hang.from) / 1000) - GRAB, hid = s > 0 ? uid() : '';
+        hang = { ...hang, state: 'done', s: Math.max(0, s), id: hid };
+        wake(false);
+        if (hid) { G().hangs.push({ id: hid, date: app.today, s }); store(); }
+        paintHang(); paintDial(); openHang();
+      },
+      hangOff: () => { hang = { state: 'off' }; wake(false); openHang(); },
+      hangDrop: () => { G().hangs = G().hangs.filter(h => h.id !== hang.id); store(); hang = { state: 'off' }; paintHang(); paintDial(); openHang(); },
+      hangDel: d => app.mutate(() => { G().hangs = G().hangs.filter(h => h.id !== d.id); }, 'Zeit gelöscht'),
       gymSkip: reset,
       gymPlay: () => {
         if (timer.state === 'run') { timer = { ...timer, state: 'hold' }; keep(); paintDial(); } else start(timer.state === 'hold' ? timer.left : PAUSE);
@@ -272,14 +329,14 @@ export function createGym(app) {
       },
       gymEnd: () => {
         const list = all(), done = list.filter(s => s.r != null).length;
-        app.sheet('Training beenden?', `<p class="dim">${!done ? 'Du hast noch nichts eingetragen. Es wird nichts gespeichert.' : done < list.length ? `Noch ${list.length - done} von ${list.length} Sätzen offen. Deine Einträge bleiben gespeichert.` : 'Alle Sätze geschafft.'}</p><div class="acts"><button class="btn" data-act="close">Weiter trainieren</button><button class="btn main" data-act="gymFinish">Beenden</button></div>`);
+        app.sheet('Training beenden?', `<p class="dim">${!done ? 'Du hast noch nichts eingetragen. Es wird nichts gespeichert.' : done < list.length ? `Noch ${list.length - done} von ${list.length} Sätzen offen. Deine Einträge bleiben gespeichert.` : 'Alle Sätze geschafft.'}${done && !hungToday() ? ' Der Dead Hang fehlt noch.' : ''}</p><div class="acts"><button class="btn" data-act="close">Weiter trainieren</button><button class="btn main" data-act="gymFinish">Beenden</button></div>`);
       },
       gymFinish: () => {
         const list = all(), done = list.filter(s => s.r != null).length, won = plan.exercises.filter(green).length, up = plan.exercises.filter(x => entry(x).bumped > 0).length;
         app.close();
         if (done) { session().done = true; store(); }
         leave();
-        if (done) app.sheet('Training gespeichert', `<div class="big">${done} <span>von ${list.length} Sätzen</span></div><p class="dim">${won} von ${plan.exercises.length} Übungen komplett geschafft${up ? `, ${up}-mal Gewicht erhöht` : ''}.</p><div class="acts"><button class="btn main" data-act="close">Fertig</button></div>`);
+        if (done) app.sheet('Training gespeichert', `<div class="big">${done} <span>von ${list.length} Sätzen</span></div><p class="dim">${won} von ${plan.exercises.length} Übungen komplett geschafft${up ? `, ${up}-mal Gewicht erhöht` : ''}.${hungToday() ? ` Dead Hang: ${clock(G().hangs.filter(h => h.date === app.today).at(-1).s)}.` : ''}</p><div class="acts"><button class="btn main" data-act="close">Fertig</button></div>`);
       },
       gymPlan: d => { editId = d.id; app.render(); },
       gymNew: () => { editId = uid(); app.mutate(() => plans().push({ id: editId, name: 'Neuer Plan', icon: 'brust', exercises: [] })); },

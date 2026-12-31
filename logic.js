@@ -115,6 +115,7 @@ function cleanGym(x) {
       id: String(p.id || uid()), name: word(p.name, 'Plan'), icon: word(p.icon, 'brust'),
       exercises: list(p.exercises, e => ({ id: String(e.id || uid()), name: word(e.name, 'Übung'), sets: Math.min(8, Math.max(1, Math.round(pos(e.sets)))), target: pos(e.target) || 12, block: String(e.block || '').slice(0, 40), weights: Array.isArray(e.weights) ? e.weights.map(orNull) : [] })),
     })), sessions,
+    hangs: list(x?.hangs, h => ({ id: String(h.id || uid()), date: h.date, s: Math.round(pos(h.s)) })).filter(h => isDate(h.date) && h.s),
   };
 }
 // Bis vier unter dem Ziel ist rot, ab dem Ziel grün, dazwischen gelb. Bei hohen Zielen ist der Spielraum fünf.
